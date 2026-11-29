@@ -736,7 +736,6 @@ export default async function AdminRevenuePage(props: PageProps) {
             <p>Stripe：¥{formatNumber(stripeTotal)}</p>
             <p>提现总额：¥{formatNumber(withdrawTotal)}</p>
             <p className="text-white">净充值：¥{formatNumber(netRecharge)}</p>
-            <p>提现没收收入：¥{formatNumber(withdrawalSettlement.forfeited)}</p>
           </div>
         </div>
 

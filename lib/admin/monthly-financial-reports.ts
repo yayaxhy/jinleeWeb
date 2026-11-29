@@ -1674,7 +1674,6 @@ function buildAdminRevenueDataWorkbook(
     { section: '当月充值提现', key: 'Stripe 已支付', value: data.totals.stripeTotal.toString() },
     { section: '当月充值提现', key: '提现总额', value: data.totals.withdrawTotal.toString() },
     { section: '当月充值提现', key: '净充值', value: data.totals.netRecharge.toString() },
-    { section: '当月充值提现', key: '提现没收收入', value: data.totals.withdrawalForfeitureIncome.toString() },
     { section: '会员余额汇总', key: 'DlmUser.recharge 合计', value: data.totals.memberRechargeTotal.toString() },
     { section: '会员余额汇总', key: 'DlmUser.income 合计', value: data.totals.memberIncomeTotal.toString() },
     { section: '会员余额汇总', key: 'DlmUser.totalBalance 合计', value: data.totals.memberBalanceTotal.toString() },
