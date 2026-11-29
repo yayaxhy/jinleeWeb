@@ -300,6 +300,7 @@ export default async function CashReconciliationPage(props: PageProps) {
       orderBy: { createdAt: "desc" },
       include: {
         settlementPayout: true,
+        forfeiture: true,
         dlmUser: {
           select: {
             manualWechatBoss: {
@@ -375,6 +376,7 @@ export default async function CashReconciliationPage(props: PageProps) {
           recharge.fromWhom,
         ]),
         ...withdrawals.map((withdrawal) => withdrawal.discordId),
+        ...withdrawals.map((withdrawal) => withdrawal.forfeiture?.operatorId),
         ...transfers.flatMap((transfer) => [
           transfer.initiatedBy,
           transfer.receiverConfirmedBy,
@@ -702,7 +704,7 @@ export default async function CashReconciliationPage(props: PageProps) {
   const withdrawalItems = withdrawals
     .map((withdrawal) => ({
       withdrawal,
-      ownerId: resolveWithdrawalSettlementOwner(withdrawal.method),
+      ownerId: withdrawal.forfeiture?.ownerDiscordId ?? resolveWithdrawalSettlementOwner(withdrawal.method),
     }))
     .filter((item): item is typeof item & { ownerId: string } =>
       Boolean(item.ownerId),
@@ -710,23 +712,26 @@ export default async function CashReconciliationPage(props: PageProps) {
   const pendingPayouts = withdrawalItems.filter(
     ({ withdrawal, ownerId }) =>
       ownerId === currentOwnerId &&
+      !withdrawal.forfeiture &&
       (!withdrawal.settlementPayout || withdrawal.settlementPayout.status === SettlementPayoutStatus.VOIDED),
   );
   const payoutRows = isAllFinanceView
     ? withdrawalItems.filter(({ withdrawal }) =>
-        !withdrawal.settlementPayout || withdrawal.settlementPayout.status === SettlementPayoutStatus.VOIDED)
+        !withdrawal.forfeiture && (!withdrawal.settlementPayout || withdrawal.settlementPayout.status === SettlementPayoutStatus.VOIDED))
     : pendingPayouts;
   const paidPayoutRows = withdrawalItems
     .filter(
       ({ withdrawal, ownerId }) =>
-        withdrawal.settlementPayout?.status === SettlementPayoutStatus.PAID &&
+        (withdrawal.settlementPayout?.status === SettlementPayoutStatus.PAID || Boolean(withdrawal.forfeiture)) &&
         (isAllFinanceView || ownerId === currentOwnerId),
     )
     .sort(
       ({ withdrawal: left }, { withdrawal: right }) =>
-        (right.settlementPayout?.paidAt?.getTime() ?? 0) -
-        (left.settlementPayout?.paidAt?.getTime() ?? 0),
+        (right.forfeiture?.createdAt.getTime() ?? right.settlementPayout?.paidAt?.getTime() ?? 0) -
+        (left.forfeiture?.createdAt.getTime() ?? left.settlementPayout?.paidAt?.getTime() ?? 0),
     );
+  const forfeitedPayoutCount = paidPayoutRows.filter(({ withdrawal }) => Boolean(withdrawal.forfeiture)).length;
+  const paidPayoutCount = paidPayoutRows.length - forfeitedPayoutCount;
   const cashExpenseRows = cashExpenses.filter(
     (expense) => isAllFinanceView || expense.ownerDiscordId === currentOwnerId,
   );
@@ -752,6 +757,16 @@ export default async function CashReconciliationPage(props: PageProps) {
   const getReversals = (kind: string, targetId: string) =>
     reversalsByTarget.get(`${kind}:${targetId}`) ?? [];
   const auditRows: AuditRow[] = [
+    ...withdrawals.flatMap((withdrawal): AuditRow[] => withdrawal.forfeiture ? [{
+      id: `withdrawal-forfeiture-${withdrawal.id}`,
+      occurredAt: withdrawal.forfeiture.createdAt,
+      category: "没收提现",
+      action: "已没收",
+      subject: `提现 ${withdrawal.id}`,
+      amount: withdrawal.forfeiture.amount,
+      actorDiscordId: withdrawal.forfeiture.operatorId,
+      note: withdrawal.forfeiture.reason,
+    }] : []),
     ...auditEvents.map((event) => ({
       id: `reconciliation-${event.id}`,
       occurredAt: event.createdAt,
@@ -2853,6 +2868,22 @@ export default async function CashReconciliationPage(props: PageProps) {
                                 等待 {ownerName(ownerId)} 发放
                               </span>
                             )}
+                            {isFinance ? (
+                              <details className="mt-2 max-w-sm whitespace-normal">
+                                <summary className="cursor-pointer text-rose-100">没收提现</summary>
+                                <form action={ACTION_URL} method="post" className="mt-2 grid gap-2">
+                                  <input type="hidden" name="action" value="payout-forfeit" />
+                                  <input type="hidden" name="redirectTo" value={redirectTo} />
+                                  <input type="hidden" name="withdrawalId" value={withdrawal.id} />
+                                  <p className="text-xs text-white/60">确认后，这笔提现不再发放，金额计入本月收入；用户余额、负责人应有总额和银行余额不变。</p>
+                                  <label className="grid gap-1 text-xs text-white/70">
+                                    没收原因
+                                    <textarea required name="reason" maxLength={500} rows={2} className={fieldClass} />
+                                  </label>
+                                  <button className="rounded-lg bg-rose-400/20 px-3 py-2 text-rose-100">确认没收</button>
+                                </form>
+                              </details>
+                            ) : null}
                           </td>
                         </tr>
                       );
@@ -2880,11 +2911,11 @@ export default async function CashReconciliationPage(props: PageProps) {
                       : "我已发的提现"}
                 </h2>
                 <p className="mt-1 text-sm text-white/60">
-                  仅保留实际标记为已发放的提现，金额已从对应负责人的应有总额扣除。
+                  包含已发放和已没收的提现；只有已发放的金额会从负责人应有总额扣除。
                 </p>
               </div>
               <span className="text-sm text-white/60">
-                已发 {paidPayoutRows.length} 笔
+                已发 {paidPayoutCount} 笔 · 已没收 {forfeitedPayoutCount} 笔
               </span>
             </div>
             {paidPayoutSlice.length ? (
@@ -2899,14 +2930,15 @@ export default async function CashReconciliationPage(props: PageProps) {
                         <th className="px-4 py-3 font-medium">提现方式</th>
                         <th className="px-4 py-3 font-medium">金额</th>
                         <th className="px-4 py-3 font-medium">负责人</th>
-                        <th className="px-4 py-3 font-medium">实际发放人</th>
-                        <th className="px-4 py-3 font-medium">发放时间</th>
+                        <th className="px-4 py-3 font-medium">操作人</th>
+                        <th className="px-4 py-3 font-medium">处理时间</th>
                       </tr>
                     </thead>
                     <tbody>
                       {paidPayoutSlice.map(({ withdrawal, ownerId }) => {
                         const payout = withdrawal.settlementPayout;
-                        if (!payout) return null;
+                        const forfeiture = withdrawal.forfeiture;
+                        if (!payout && !forfeiture) return null;
                         const boss = withdrawal.discordId
                           ? relatedMemberByDiscordId.get(withdrawal.discordId)
                           : null;
@@ -2931,20 +2963,25 @@ export default async function CashReconciliationPage(props: PageProps) {
                               </div>
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap">
-                              {withdrawal.method.split(":")[0]}
+                              {forfeiture ? "已没收" : withdrawal.method.split(":")[0]}
+                              {forfeiture ? (
+                                <p className="mt-1 max-w-xs whitespace-pre-wrap break-words text-xs text-white/60">
+                                  没收原因：{forfeiture.reason}
+                                </p>
+                              ) : null}
                             </td>
                             <td className="px-4 py-3 font-medium whitespace-nowrap">
-                              {formatMoney(payout.amount)}
+                              {formatMoney(forfeiture?.amount ?? payout!.amount)}
                             </td>
                             <td className="px-4 py-3">
                               <OwnerIdentity ownerId={ownerId} compact />
                             </td>
                             <td className="px-4 py-3 text-xs text-white/70 whitespace-nowrap">
-                              {displayNameForDiscordId(payout.paidBy)}
+                              {displayNameForDiscordId(forfeiture?.operatorId ?? payout!.paidBy)}
                             </td>
                             <td className="px-4 py-3 text-xs text-white/60 whitespace-nowrap">
-                              {formatDate(payout.paidAt)}
-                              {isFinance ? (
+                              {formatDate(forfeiture?.createdAt ?? payout!.paidAt)}
+                              {isFinance && payout && !forfeiture ? (
                                 <details className="mt-2 whitespace-normal">
                                   <summary className="cursor-pointer text-rose-100">撤回已发放</summary>
                                   <form action={ACTION_URL} method="post" className="mt-2 grid gap-2">
@@ -2995,7 +3032,7 @@ export default async function CashReconciliationPage(props: PageProps) {
                 </div>
               </>
             ) : (
-              <p className="mt-4 text-sm text-white/50">当前没有已发提现。</p>
+              <p className="mt-4 text-sm text-white/50">当前没有已发放或已没收的提现。</p>
             )}
           </section>
         ) : null}

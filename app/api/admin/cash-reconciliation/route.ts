@@ -10,6 +10,7 @@ import {
 } from "@prisma/client";
 import { newEntityOnlyTime } from "@/lib/operating-entity-cutover";
 import { parseActualPaidOn } from "@/lib/admin/settlement-cash-expense-date";
+import { forfeitWithdrawalTx, lockSettlementWithdrawalTx, WithdrawalForfeitureError } from "@/lib/admin/withdrawal-forfeiture";
 import {
   generateStoredMonthlyFinancialReports,
   readConfirmedMonthlyReport,
@@ -944,7 +945,7 @@ async function revokeForexRecovery(formData: FormData, actorId: string) {
   return redirectTo(redirect, "notice", "外汇归还已撤回");
 }
 
-async function applyWithdrawalCashMovement(action: (occurredAt: Date) => Promise<void>) {
+async function applyWithdrawalSettlementChange(action: (occurredAt: Date) => Promise<void>) {
   const occurredAt = new Date();
   const month = getCentralEuropeanMonthParts(occurredAt);
   const monthKey = formatCentralEuropeanMonthKey(month.year, month.month);
@@ -973,15 +974,18 @@ async function markPayoutPaid(formData: FormData, actorId: string) {
   if (!responsibleOwner)
     throw new Error("该提现方式不属于微信或支付宝负责人队列。");
   assertOwnerOrFinance(responsibleOwner, actorId);
-  await applyWithdrawalCashMovement(async (paidAt) => {
+  await applyWithdrawalSettlementChange(async (paidAt) => {
     await prisma.$transaction(async (tx) => {
-      const prior = await tx.settlementWithdrawalPayout.findUnique({ where: { withdrawalId } });
+      const locked = await lockSettlementWithdrawalTx(tx, withdrawalId);
+      if (!locked) throw new Error("未找到新开业后的提现申请。");
+      if (locked.forfeiture) throw new Error("这笔提现已没收，不能再发放。");
+      const prior = locked.settlementPayout;
       if (!prior) {
         await tx.settlementWithdrawalPayout.create({
           data: {
             withdrawalId,
             ownerDiscordId: responsibleOwner,
-            amount: withdrawal.amount,
+            amount: locked.amount,
             status: SettlementPayoutStatus.PAID,
             paidBy: actorId,
             paidAt,
@@ -1036,8 +1040,9 @@ async function voidPayout(formData: FormData, actorId: string) {
   if (!payout || payout.status !== SettlementPayoutStatus.PAID) {
     throw new Error("该提现发放记录已经撤销或不存在。");
   }
-  await applyWithdrawalCashMovement(async (voidedAt) => {
+  await applyWithdrawalSettlementChange(async (voidedAt) => {
     await prisma.$transaction(async (tx) => {
+      await lockSettlementWithdrawalTx(tx, payout.withdrawalId);
       const updated = await tx.settlementWithdrawalPayout.updateMany({
         where: { id: payoutId, status: SettlementPayoutStatus.PAID, paidAt: payout.paidAt },
         data: {
@@ -1067,6 +1072,34 @@ async function voidPayout(formData: FormData, actorId: string) {
     "notice",
     "提现发放已撤回",
   );
+}
+
+async function forfeitWithdrawal(formData: FormData, actorId: string) {
+  financeOnly(actorId);
+  try {
+    await applyWithdrawalSettlementChange(async (occurredAt) => {
+      await prisma.$transaction(async (tx) => {
+        await forfeitWithdrawalTx(tx, {
+          withdrawalId: readText(formData, "withdrawalId"),
+          actorId,
+          reason: readText(formData, "reason"),
+          occurredAt,
+        });
+      });
+    });
+  } catch (error) {
+    if (!(error instanceof WithdrawalForfeitureError)) throw error;
+    const messages: Record<WithdrawalForfeitureError["code"], string> = {
+      FORBIDDEN: "只有财务管理员可以执行此操作。",
+      REASON_REQUIRED: "请填写没收原因。",
+      REASON_TOO_LONG: "没收原因不能超过500字。",
+      NOT_FOUND: "未找到新开业后的提现申请。",
+      ALREADY_PAID: "这笔提现已发放，不能没收。",
+      ALREADY_FORFEITED: "这笔提现已经没收，请勿重复操作。",
+    };
+    throw new Error(messages[error.code]);
+  }
+  return redirectTo(readText(formData, "redirectTo"), "notice", "已没收提现，金额已计入本月收入。");
 }
 
 export async function POST(request: NextRequest) {
@@ -1118,6 +1151,8 @@ export async function POST(request: NextRequest) {
         return await markPayoutPaid(formData, session.discordId);
       case "payout-void":
         return await voidPayout(formData, session.discordId);
+      case "payout-forfeit":
+        return await forfeitWithdrawal(formData, session.discordId);
       default:
         throw new Error("未知操作。");
     }

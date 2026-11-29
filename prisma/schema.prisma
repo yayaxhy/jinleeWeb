@@ -1010,6 +1010,7 @@ model Withdraw {
 
   dlmUser          DlmUser?                    @relation(fields: [dlmId], references: [dlmId], onDelete: SetNull)
   settlementPayout SettlementWithdrawalPayout?
+  forfeiture       WithdrawalForfeiture?
 
   @@index([discordId])
   @@index([dlmId, createdAt])
@@ -1709,6 +1710,22 @@ model SettlementReversal {
   createdAt       DateTime @default(now())
 
   @@index([kind, targetId, createdAt])
+}
+
+/// Permanently records a finance decision to retain an unpaid withdrawal.
+/// This releases a payable without changing either wallet or bank cash.
+model WithdrawalForfeiture {
+  withdrawalId   String   @id
+  ownerDiscordId String?
+  amount         Decimal  @db.Decimal(19, 4)
+  reason         String
+  operatorId     String
+  createdAt      DateTime @default(now())
+
+  withdrawal Withdraw @relation(fields: [withdrawalId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt])
+  @@index([ownerDiscordId, createdAt])
 }
 
 /// A Withdrawal is a user's request. This separate row is only created when

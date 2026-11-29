@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { canViewRevenue } from '@/lib/admin';
 import { prisma } from '@/lib/prisma';
 import { DISCOUNT_REBATE_TYPES, discountRebateContribution } from '@/lib/admin/revenue-wallet';
-import { getWithdrawalSettlementSummary } from '@/lib/admin/withdrawal-settlement';
+import { getWithdrawalSettlementSummary, withdrawalForfeitureExportRows } from '@/lib/admin/withdrawal-settlement';
 import { getServerSession } from '@/lib/session';
 import {
   formatDateTimeTextCentralEuropean,
@@ -665,6 +665,7 @@ export async function GET(request: NextRequest) {
     { section: '当月充值提现', key: 'Stripe 已支付', value: stripeTotal.toString() },
     { section: '当月充值提现', key: '提现总额', value: withdrawTotal.toString() },
     { section: '当月充值提现', key: '净充值', value: netRecharge.toString() },
+    { section: '当月充值提现', key: '提现没收收入', value: withdrawalSettlement.forfeited.toString() },
 
     { section: '会员余额汇总', key: 'DlmUser.recharge 合计', value: memberRechargeTotal.toString() },
     { section: '会员余额汇总', key: 'DlmUser.income 合计', value: memberIncomeTotal.toString() },
@@ -787,6 +788,7 @@ export async function GET(request: NextRequest) {
   addObjectRowsSheet(workbook, '积木游戏明细', blockStackRows);
   addObjectRowsSheet(workbook, '充值明细', rechargeRows);
   addObjectRowsSheet(workbook, '提现明细', withdrawRows);
+  addObjectRowsSheet(workbook, '提现没收明细', withdrawalForfeitureExportRows(withdrawalSettlement.forfeitureRows));
   addObjectRowsSheet(workbook, 'ZPay已支付明细', zpayRows);
   addObjectRowsSheet(workbook, '微信原生已支付明细', wechatNativeRows);
   addObjectRowsSheet(workbook, 'Stripe已支付明细', stripeRows);

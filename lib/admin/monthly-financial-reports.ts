@@ -47,7 +47,7 @@ import {
 } from '@/lib/admin/lottery-fusion-revenue';
 import { isLotteryFusionNonce } from '@/lib/lottery-fusion';
 import { getVoucherReversalAdjustments } from '@/lib/admin/voucher-reversal';
-import { getWithdrawalSettlementSummary } from '@/lib/admin/withdrawal-settlement';
+import { getWithdrawalSettlementSummary, withdrawalForfeitureExportRows } from '@/lib/admin/withdrawal-settlement';
 import { revenueCouponIssueWhere } from '@/lib/admin/revenue-coupon';
 
 // The new operating entity started with no money in its bank account.
@@ -966,6 +966,7 @@ async function loadMonthlyRevenueData(params: {
       pointShopCouponRows,
       pointShopBalanceRows,
       voucherReversalRows: voucherReversals.rows,
+      withdrawalForfeitureRows: withdrawalSettlement.forfeitureRows,
     },
     totals: {
       blockTotalRevenue,
@@ -982,6 +983,7 @@ async function loadMonthlyRevenueData(params: {
       withdrawalReversed: withdrawalSettlement.reversed,
       withdrawalCashOutflow: withdrawalSettlement.netOutflow,
       withdrawalPendingAtEnd: withdrawalSettlement.pendingAtEnd,
+      withdrawalForfeitureIncome: withdrawalSettlement.forfeited,
       zpayTotal,
       stripeTotal,
       wechatNativeTotal,
@@ -1261,6 +1263,11 @@ const buildIncomeStatementRows = (
     name: '手工收入调整（扣款）',
     amount: data.totals.manualIncomeAdjustment,
     note: '来自 PureProfit 表',
+  },
+  {
+    name: '提现没收收入',
+    amount: data.totals.withdrawalForfeitureIncome,
+    note: '',
   },
   ...adjustments.incomeRows,
 ];
@@ -1611,6 +1618,7 @@ function buildFinancialStatementWorkbook(params: {
     { section: '说明', key: '资产合计', value: '银行余额为已记录现金收支推算，须与银行流水核对；盈亏仅列入所有者权益，不作为资产或自动分红' },
   ]);
 
+  addObjectRowsSheet(workbook, '提现没收明细', withdrawalForfeitureExportRows(data.rows.withdrawalForfeitureRows));
   return workbook;
 }
 
@@ -1666,6 +1674,7 @@ function buildAdminRevenueDataWorkbook(
     { section: '当月充值提现', key: 'Stripe 已支付', value: data.totals.stripeTotal.toString() },
     { section: '当月充值提现', key: '提现总额', value: data.totals.withdrawTotal.toString() },
     { section: '当月充值提现', key: '净充值', value: data.totals.netRecharge.toString() },
+    { section: '当月充值提现', key: '提现没收收入', value: data.totals.withdrawalForfeitureIncome.toString() },
     { section: '会员余额汇总', key: 'DlmUser.recharge 合计', value: data.totals.memberRechargeTotal.toString() },
     { section: '会员余额汇总', key: 'DlmUser.income 合计', value: data.totals.memberIncomeTotal.toString() },
     { section: '会员余额汇总', key: 'DlmUser.totalBalance 合计', value: data.totals.memberBalanceTotal.toString() },
@@ -1794,6 +1803,7 @@ function buildAdminRevenueDataWorkbook(
   addObjectRowsSheet(workbook, '积木游戏明细', data.rows.blockStackRows);
   addObjectRowsSheet(workbook, '充值明细', data.rows.rechargeRows);
   addObjectRowsSheet(workbook, '提现明细', data.rows.withdrawRows);
+  addObjectRowsSheet(workbook, '提现没收明细', withdrawalForfeitureExportRows(data.rows.withdrawalForfeitureRows));
   addObjectRowsSheet(workbook, 'ZPay已支付明细', data.rows.zpayRows);
   addObjectRowsSheet(workbook, '微信原生已支付明细', data.rows.wechatNativeRows);
   addObjectRowsSheet(workbook, 'Stripe已支付明细', data.rows.stripeRows);

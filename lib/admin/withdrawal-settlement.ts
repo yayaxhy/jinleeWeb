@@ -10,11 +10,28 @@ type Payout = {
   voidedAt: Date | null;
 };
 
+export type WithdrawalForfeitureRow = {
+  withdrawalId: string;
+  amount: Prisma.Decimal;
+  reason: string;
+  operatorId: string;
+  createdAt: Date;
+};
+
+export const withdrawalForfeitureExportRows = (rows: readonly WithdrawalForfeitureRow[]) => rows.map(row => ({
+  原提现: row.withdrawalId,
+  金额: row.amount.toString(),
+  没收原因: row.reason,
+  操作人: row.operatorId,
+  没收时间: row.createdAt,
+}));
+
 export type WithdrawalSettlementRow = {
   id: string;
   amount: Prisma.Decimal;
   createdAt: Date;
   settlementPayout: Payout | null;
+  forfeiture?: WithdrawalForfeitureRow | null;
 };
 
 export type PayoutReversalRow = {
@@ -40,6 +57,8 @@ export function summarizeWithdrawalSettlement(
   let paid = new Prisma.Decimal(0);
   let reversed = new Prisma.Decimal(0);
   let pendingAtEnd = new Prisma.Decimal(0);
+  let forfeited = new Prisma.Decimal(0);
+  const forfeitureRows: WithdrawalForfeitureRow[] = [];
   const events: Array<{ withdrawalId: string; payoutId: string; kind: 'PAID' | 'VOIDED'; amount: Prisma.Decimal; occurredAt: Date }> = [];
   for (const withdrawal of withdrawals) {
     if (withdrawal.createdAt <= NEW_ENTITY_OPERATIONS_STARTED_AT || withdrawal.createdAt >= range.end) continue;
@@ -76,9 +95,18 @@ export function summarizeWithdrawalSettlement(
         }
       }
     }
-    pendingAtEnd = pendingAtEnd.add(withdrawal.amount.sub(paidAtEnd));
+    let forfeitedAtEnd = new Prisma.Decimal(0);
+    const forfeiture = withdrawal.forfeiture;
+    if (forfeiture && forfeiture.createdAt < range.end) {
+      forfeitedAtEnd = forfeiture.amount;
+      if (forfeiture.createdAt >= range.start) {
+        forfeited = forfeited.add(forfeiture.amount);
+        forfeitureRows.push(forfeiture);
+      }
+    }
+    pendingAtEnd = pendingAtEnd.add(withdrawal.amount.sub(paidAtEnd).sub(forfeitedAtEnd));
   }
-  return { requested, paid, reversed, netOutflow: paid.sub(reversed), pendingAtEnd, events };
+  return { requested, paid, reversed, netOutflow: paid.sub(reversed), pendingAtEnd, forfeited, forfeitureRows, events };
 }
 
 export async function getWithdrawalSettlementSummary(params: {
@@ -99,6 +127,7 @@ export async function getWithdrawalSettlementSummary(params: {
       select: {
         id: true, amount: true, createdAt: true,
         settlementPayout: { select: { id: true, amount: true, status: true, paidAt: true, voidedAt: true } },
+        forfeiture: { select: { withdrawalId: true, amount: true, reason: true, operatorId: true, createdAt: true } },
       },
     });
     const payoutIds = withdrawals.flatMap(row => row.settlementPayout ? [row.settlementPayout.id] : []);
