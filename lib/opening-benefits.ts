@@ -13,6 +13,7 @@ import { activityTypes, OPENING_SPEND_POLICY, spendContribution } from '@/lib/tr
 import {
   OPENING_BENEFITS_END,
   OPENING_BENEFITS_START,
+  OPENING_COMMISSION_CAMPAIGN_END,
   OPENING_QUALIFYING_TRANSACTION_MIN_AMOUNT,
   OPENING_TWO_ORDER_TARGET,
   OPENING_WEEKLY_SPEND_TARGET,
@@ -238,9 +239,9 @@ export async function getOpeningBenefitsStatus(params: {
     startsAt: OPENING_BENEFITS_START.toISOString(),
     endsAt: OPENING_BENEFITS_END.toISOString(),
     commission: {
-      eligible: active && !!peiwan,
+      eligible: active && now < OPENING_COMMISSION_CAMPAIGN_END && !!peiwan,
       targetPayoutRate: 91,
-      endsAt: OPENING_BENEFITS_END.toISOString(),
+      endsAt: OPENING_COMMISSION_CAMPAIGN_END.toISOString(),
     },
     dailyDiscount: {
       eligible: active && !dailyClaimed,
