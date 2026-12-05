@@ -9,6 +9,8 @@ import { getServerSession } from '@/lib/session';
 import { canManageGuildOperations, canManagePointShop, canViewAdminHome, canViewStripePricing, canViewTraffic, isAdminDiscordId } from '@/lib/admin';
 import { getSettlementOperableOwnerIds } from '@/lib/settlement-reconciliation';
 
+const shortcutClassName = 'flex min-h-11 items-center justify-center rounded-2xl border border-white/10 bg-white/5 px-1 py-2 text-center text-xs text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200 sm:justify-start sm:rounded-3xl sm:p-5 sm:text-sm';
+
 export default async function AdminHomePage() {
   const session = await getServerSession();
   if (!session?.discordId) {
@@ -193,22 +195,20 @@ export default async function AdminHomePage() {
         积分商城管理
       </Link>}
 
+      <div className="grid grid-flow-col auto-cols-auto gap-1 sm:auto-cols-fr sm:gap-4">
+        <Link href="/admin/master-controls" className={shortcutClassName}>总控</Link>
+        {canManageGuildOperations(session.discordId) && (
+          <>
+            <Link href="/admin/knowledge" className={shortcutClassName}>机器人百科</Link>
+            <Link href="/admin/copy" className={`${shortcutClassName} flex-col gap-1 sm:flex-row sm:justify-between`}>
+              <span>文案管理</span>
+              <span className="text-white/70">前往管理</span>
+            </Link>
+          </>
+        )}
+      </div>
+
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
-          <Link href="/admin/master-controls" className="inline-flex min-h-11 items-center rounded-full bg-white/15 px-4 py-2 text-sm text-white hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200">总控</Link>
-        </div>
-
-        {canManageGuildOperations(session.discordId) ? <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-3">
-          <Link href="/admin/knowledge" className="inline-flex min-h-11 items-center rounded-full bg-white/15 px-4 py-2 text-sm text-white hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-200">机器人百科</Link>
-        </div> : null}
-
-        {canManageGuildOperations(session.discordId) ? <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-white/70">文案管理</p>
-            <Link href="/admin/copy" className="inline-flex items-center justify-center rounded-full bg-white/15 px-4 py-2 text-sm text-white hover:bg-white/25">前往管理</Link>
-          </div>
-        </div> : null}
-
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
