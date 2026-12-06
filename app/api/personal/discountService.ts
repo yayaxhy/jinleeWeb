@@ -6,6 +6,8 @@ import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import type { WalletLedgerMetadata } from '@/lib/wallet-ledger';
 import { NEW_ENTITY_OPERATIONS_STARTED_AT, newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { tryApplyCustomOrderDiscount } from '@/lib/custom-voucher-order';
+import { verifyFundedOrderPaymentTx } from '@/lib/funded-order-discount';
+import { COUPON_VOUCHER_META } from '@/lib/voucherCatalog';
 
 export type DiscountKind = 'coupon' | 'lottery';
 
@@ -62,7 +64,7 @@ const recordIndividualTransaction = async (
   },
   metadata?: WalletLedgerMetadata,
 ) => {
-  await recordWalletTransaction(tx, {
+  return recordWalletTransaction(tx, {
       discordId: data.discordId ?? null,
       dlmId: data.dlmId,
       thirdPartydiscordId: data.thirdPartydiscordId,
@@ -108,6 +110,9 @@ const pickEarliestExpiryCouponCandidate = (
 };
 
 const MAX_DISCOUNT_SELECTION_RETRIES = 10;
+const AUDITED_GRANT = { deliveryStatus: 'DELIVERED', voucherRuleSnapshot: { equals: Prisma.DbNull } } as const;
+type VoucherAuditSnapshot = Pick<Prisma.OrderDiscountAuditCreateInput,
+  'voucherKind' | 'voucherId' | 'voucherType' | 'voucherLabel' | 'voucherIssuedAt' | 'voucherExpiresAt'>;
 
 async function lockOrderForDiscountTx(tx: PrismaNamespace.TransactionClient, orderId: string) {
   await tx.$executeRaw`SELECT 1 FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
@@ -123,9 +128,12 @@ async function consumeCouponCandidateTx(
     workerDiscordUserId: string | null;
     workerDlmId: string | null;
     now: Date;
+    audited: boolean;
   },
 ) {
-  const { candidate, dlmId, orderId, discountAmount, workerDiscordUserId, workerDlmId, now } = params;
+  const { candidate, dlmId, orderId, discountAmount, workerDiscordUserId, workerDlmId, now, audited } = params;
+  const snapshotDates = audited ? { issuedAt: candidate.issuedAt, expiresAt: candidate.expiresAt } : {};
+  if (audited && candidate.issuedAt > now) return false;
 
   if (candidate.source === 'point_shop_coupon') {
     const result = await tx.pointShopGrant.updateMany({
@@ -137,6 +145,8 @@ async function consumeCouponCandidateTx(
         couponStatus: CouponStatus.ACTIVE,
         issuedAt: newEntityOnlyTime(),
         expiresAt: { gt: now },
+        ...snapshotDates,
+        ...(audited ? AUDITED_GRANT : {}),
         consumedAt: null,
         consumeOrderId: null,
       },
@@ -160,6 +170,7 @@ async function consumeCouponCandidateTx(
       status: CouponStatus.ACTIVE,
       issuedAt: newEntityOnlyTime(),
       expiresAt: { gt: now },
+      ...snapshotDates,
       consumedAt: null,
       orderId: null,
     },
@@ -186,9 +197,10 @@ async function consumeLotteryVoucherTx(
     workerDiscordUserId: string | null;
     workerDlmId: string | null;
     now: Date;
+    snapshot?: { prizeId: string; createdAt: Date; expiresAt: Date; name: string };
   },
 ) {
-  const { voucherId, dlmId, orderId, prizeNames, discountAmount, workerDiscordUserId, workerDlmId, now } = params;
+  const { voucherId, dlmId, orderId, prizeNames, discountAmount, workerDiscordUserId, workerDlmId, now, snapshot } = params;
   const result = await tx.lotteryDraw.updateMany({
     where: {
       id: voucherId,
@@ -199,6 +211,7 @@ async function consumeLotteryVoucherTx(
       consumeAt: null,
       consumeOrderId: null,
       prize: { name: { in: prizeNames } },
+      ...(snapshot ? { prizeId: snapshot.prizeId, createdAt: snapshot.createdAt, expiresAt: snapshot.expiresAt, prize: { name: snapshot.name } } : {}),
     },
     data: {
       status: LotteryStatus.USED,
@@ -212,24 +225,8 @@ async function consumeLotteryVoucherTx(
   return result.count > 0;
 }
 
-function computeDiscountAmount(params: {
-  unitPrice: Prisma.Decimal;
-  totalMinutes: number;
-  rate: Prisma.Decimal;
-  cap: Prisma.Decimal;
-}) {
-  const { unitPrice, totalMinutes, rate, cap } = params;
-  if (totalMinutes <= FREE_MINUTES) return new Prisma.Decimal(0);
-
-  const billableMinutes = Math.max(0, totalMinutes - FREE_MINUTES);
-  if (billableMinutes <= 0) return new Prisma.Decimal(0);
-
-  const perMinute = unitPrice.div(60);
-  if (perMinute.lte(0)) return new Prisma.Decimal(0);
-
-  let discount = round2(perMinute.mul(billableMinutes).mul(rate));
-  if (discount.gt(cap)) discount = cap;
-  return discount;
+function computeDiscountAmount(fee: Prisma.Decimal, rule: { rate: Prisma.Decimal; cap: Prisma.Decimal }) {
+  return Prisma.Decimal.min(round2(fee.mul(rule.rate)), rule.cap);
 }
 
 /**
@@ -245,7 +242,7 @@ export async function applyDiscountForOrder(params: {
   now?: Date;
 }): Promise<ApplyDiscountResult> {
   const { orderId, dlmId, discordUserId, kind, lotteryId: targetLotteryId, couponId: targetCouponId } = params;
-  const now = params.now ?? new Date();
+  const requestedAt = params.now ?? new Date();
 
   const customResult = await tryApplyCustomOrderDiscount({
     db: prisma,
@@ -257,8 +254,6 @@ export async function applyDiscountForOrder(params: {
   if (customResult) return customResult;
 
   return prisma.$transaction(async (tx) => {
-    let prizeRateCap: { rate: Prisma.Decimal; cap: Prisma.Decimal } | undefined;
-
     // Read eligibility after acquiring the shared order lock: a reversal or
     // owner change may have committed while this request was waiting.
     await lockOrderForDiscountTx(tx, orderId);
@@ -273,6 +268,8 @@ export async function applyDiscountForOrder(params: {
         createdAt: true,
         unitPrice: true,
         totalMinutes: true,
+        fundingCheckedAt: true,
+        grossAmount: true,
       },
     });
     if (!order) return { status: 'order_not_found' };
@@ -286,18 +283,23 @@ export async function applyDiscountForOrder(params: {
       select: { id: true },
     });
     if (revert) return { status: 'order_reverted' };
-    await lockDlmWalletForUpdateTx(tx, { dlmId, discordUserId: discordUserId ?? null });
-    const workerTarget = order.workerId
-      ? await tx.dlmUser.findUnique({
-          where: { discordUserId: order.workerId },
-          select: { dlmId: true },
-        })
+    const funded = order.fundingCheckedAt != null;
+    const discountBase = funded ? order.grossAmount : order.unitPrice != null && order.totalMinutes != null
+      ? Prisma.Decimal.max(order.unitPrice, 0).div(60).mul(Math.max(0, order.totalMinutes - FREE_MINUTES))
       : null;
-    if (!order.unitPrice || order.totalMinutes == null) {
-      return { status: 'insufficient_data' };
+    if (!discountBase?.isFinite() || discountBase.lt(0)) return { status: 'insufficient_data' };
+    const payment = funded && discountBase.gt(0)
+      ? await verifyFundedOrderPaymentTx(tx, order, dlmId, discordUserId)
+      : null;
+    if (funded && discountBase.gt(0) && !payment) return { status: 'insufficient_data' };
+    if (!payment) await lockDlmWalletForUpdateTx(tx, { dlmId, discordUserId });
+    const workerTarget = payment?.worker ?? await tx.dlmUser.findUnique({
+      where: { discordUserId: order.workerId }, select: { dlmId: true },
+    });
+    const now = funded ? params.now ?? new Date() : requestedAt;
+    if (funded && await tx.orderDiscountAudit.findUnique({ where: { orderId }, select: { id: true } })) {
+      return { status: 'already_used' };
     }
-    const unitPrice = new Prisma.Decimal(order.unitPrice);
-    const totalMinutes = order.totalMinutes;
 
     // prevent reuse
     const [existingCouponUsage, existingPointShopCouponUsage, existingLotteryUsage] = await Promise.all([
@@ -348,6 +350,8 @@ export async function applyDiscountForOrder(params: {
     let couponSource: 'coupon' | 'point_shop_coupon' | null = null;
     let lotteryId: string | null = null;
     let appliedDiscountAmount: Prisma.Decimal | null = null;
+    let voucherAudit: VoucherAuditSnapshot | undefined;
+    const issuedTime = { ...newEntityOnlyTime(), ...(funded ? { lte: now } : {}) };
 
     if (kind === 'coupon') {
       const discountCouponTypes = Object.keys(COUPON_RATE_CAP_BY_TYPE) as CouponType[];
@@ -359,7 +363,7 @@ export async function applyDiscountForOrder(params: {
               id: targetCouponId,
               dlmId,
               status: CouponStatus.ACTIVE,
-              issuedAt: newEntityOnlyTime(),
+              issuedAt: issuedTime,
               expiresAt: { gt: now },
               type: { in: discountCouponTypes },
             },
@@ -382,7 +386,8 @@ export async function applyDiscountForOrder(params: {
               dlmId,
               deliveryType: PointShopDeliveryType.COUPON,
               couponStatus: CouponStatus.ACTIVE,
-              issuedAt: newEntityOnlyTime(),
+              ...(funded ? AUDITED_GRANT : {}),
+              issuedAt: issuedTime,
               expiresAt: { gt: now },
               couponType: { in: discountCouponTypes },
             },
@@ -405,7 +410,7 @@ export async function applyDiscountForOrder(params: {
             where: {
               dlmId,
               status: CouponStatus.ACTIVE,
-              issuedAt: newEntityOnlyTime(),
+              issuedAt: issuedTime,
               expiresAt: { gt: now },
               type: { in: discountCouponTypes },
             },
@@ -417,7 +422,8 @@ export async function applyDiscountForOrder(params: {
               dlmId,
               deliveryType: PointShopDeliveryType.COUPON,
               couponStatus: CouponStatus.ACTIVE,
-              issuedAt: newEntityOnlyTime(),
+              ...(funded ? AUDITED_GRANT : {}),
+              issuedAt: issuedTime,
               expiresAt: { gt: now },
               couponType: { in: discountCouponTypes },
             },
@@ -457,12 +463,7 @@ export async function applyDiscountForOrder(params: {
           if (targetCouponId) break;
           continue;
         }
-        const candidateDiscountAmount = computeDiscountAmount({
-          unitPrice,
-          totalMinutes,
-          rate: candidateRateCap.rate,
-          cap: candidateRateCap.cap,
-        });
+        const candidateDiscountAmount = computeDiscountAmount(discountBase, candidateRateCap);
         if (candidateDiscountAmount.lte(0)) return { status: 'no_fee' };
 
         const consumed = await consumeCouponCandidateTx(tx, {
@@ -473,12 +474,17 @@ export async function applyDiscountForOrder(params: {
           workerDiscordUserId: order.workerId ?? null,
           workerDlmId: workerTarget?.dlmId ?? null,
           now,
+          audited: funded,
         });
 
         if (consumed) {
+          if (payment) voucherAudit = {
+            voucherKind: selectedCoupon.source === 'coupon' ? 'coupon' : 'pointshop', voucherId: selectedCoupon.id,
+            voucherType: selectedCoupon.couponType, voucherLabel: COUPON_VOUCHER_META[selectedCoupon.couponType].prizeName,
+            voucherIssuedAt: selectedCoupon.issuedAt, voucherExpiresAt: selectedCoupon.expiresAt,
+          };
           couponId = selectedCoupon.id;
           couponSource = selectedCoupon.source;
-          prizeRateCap = candidateRateCap;
           appliedDiscountAmount = candidateDiscountAmount;
           break;
         }
@@ -499,21 +505,21 @@ export async function applyDiscountForOrder(params: {
                 id: targetLotteryId,
                 dlmId,
                 status: LotteryStatus.UNUSED,
-                createdAt: newEntityOnlyTime(),
+                createdAt: issuedTime,
                 expiresAt: { gt: now },
                 prize: { name: { in: prizeNames } },
               },
-              select: { id: true, prize: { select: { name: true } } },
+              select: { id: true, createdAt: true, expiresAt: true, prize: { select: { id: true, name: true } } },
             })
           : await tx.lotteryDraw.findFirst({
               where: {
                 dlmId,
                 status: LotteryStatus.UNUSED,
-                createdAt: newEntityOnlyTime(),
+                createdAt: issuedTime,
                 expiresAt: { gt: now },
                 prize: { name: { in: prizeNames } },
               },
-              select: { id: true, prize: { select: { name: true } } },
+              select: { id: true, createdAt: true, expiresAt: true, prize: { select: { id: true, name: true } } },
               orderBy: [{ expiresAt: 'asc' }, { createdAt: 'asc' }],
             });
         if (!voucher) break;
@@ -524,14 +530,13 @@ export async function applyDiscountForOrder(params: {
           continue;
         }
 
-        const candidateDiscountAmount = computeDiscountAmount({
-          unitPrice,
-          totalMinutes,
-          rate: candidateRateCap.rate,
-          cap: candidateRateCap.cap,
-        });
+        const candidateDiscountAmount = computeDiscountAmount(discountBase, candidateRateCap);
         if (candidateDiscountAmount.lte(0)) return { status: 'no_fee' };
 
+        const snapshot = payment && voucher.prize && voucher.expiresAt
+          ? { prizeId: voucher.prize.id, createdAt: voucher.createdAt, expiresAt: voucher.expiresAt, name: voucher.prize.name }
+          : undefined;
+        if (payment && (!snapshot || snapshot.createdAt > now)) return { status: 'insufficient_data' };
         const consumed = await consumeLotteryVoucherTx(tx, {
           voucherId: voucher.id,
           dlmId,
@@ -541,11 +546,15 @@ export async function applyDiscountForOrder(params: {
           workerDiscordUserId: order.workerId ?? null,
           workerDlmId: workerTarget?.dlmId ?? null,
           now,
+          snapshot,
         });
 
         if (consumed) {
+          if (snapshot) voucherAudit = {
+            voucherKind: 'lottery', voucherId: voucher.id, voucherType: snapshot.prizeId, voucherLabel: snapshot.name,
+            voucherIssuedAt: snapshot.createdAt, voucherExpiresAt: snapshot.expiresAt,
+          };
           lotteryId = voucher.id;
-          prizeRateCap = candidateRateCap;
           appliedDiscountAmount = candidateDiscountAmount;
           break;
         }
@@ -558,19 +567,8 @@ export async function applyDiscountForOrder(params: {
       if (!lotteryId) return { status: 'no_lottery' };
     }
 
-    const rateCap =
-      kind === 'coupon'
-        ? prizeRateCap ?? { rate: COUPON_RATE, cap: COUPON_CAP }
-        : prizeRateCap ?? DISCOUNT_PRIZE_CONFIG[PRIZE_NAMES.DISCOUNT_80];
-    const discountAmount =
-      appliedDiscountAmount ??
-      computeDiscountAmount({
-        unitPrice,
-        totalMinutes,
-        rate: rateCap.rate,
-        cap: rateCap.cap,
-      });
-    if (discountAmount.lte(0)) return { status: 'no_fee' };
+    const discountAmount = appliedDiscountAmount;
+    if (!discountAmount || discountAmount.lte(0)) return { status: 'no_fee' };
 
     await suppressRechargeNotifications(tx);
     const walletBefore = await getDlmWalletSnapshotTx(tx, {
@@ -586,9 +584,9 @@ export async function applyDiscountForOrder(params: {
       totalBalanceDelta: discountAmount,
     });
 
-    await recordIndividualTransaction(tx, {
+    const receipt = await recordIndividualTransaction(tx, {
       dlmId,
-      discordId: discordUserId ?? null,
+      discordId: payment ? payment.owner.discordUserId : discordUserId ?? null,
       thirdPartydiscordId: order.workerId ?? 'SYSTEM',
       balanceBefore,
       amountChange: discountAmount,
@@ -596,6 +594,18 @@ export async function applyDiscountForOrder(params: {
       typeOfTransaction: '优惠返利',
       timeCreatedAt: now,
     }, { walletBefore, walletAfter });
+
+    if (payment) {
+      const rechargeDelta = walletAfter.recharge.sub(walletBefore.recharge);
+      if (!voucherAudit || !rechargeDelta.eq(discountAmount) || !walletAfter.income.eq(walletBefore.income) ||
+          !walletAfter.totalSpent.eq(walletBefore.totalSpent) || !receipt.balanceAfter.sub(receipt.balanceBefore).eq(discountAmount) ||
+          discountAmount.gt(payment.gross)) throw new Error('order_discount_audit_mismatch');
+      await tx.orderDiscountAudit.create({ data: {
+        ...voucherAudit, orderId, auditVersion: 1, consumedAt: now, rebateTransactionId: receipt.transactionId,
+        ownerDlmId: payment.owner.dlmId, ownerDiscordId: payment.owner.discordUserId,
+        workerDlmId: payment.worker.dlmId, workerDiscordId: payment.worker.discordUserId, amount: discountAmount, rechargeDelta,
+      } });
+    }
 
     return {
       status: 'applied',

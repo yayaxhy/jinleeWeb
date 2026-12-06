@@ -65,66 +65,48 @@ export const getCurrentDlmUser = async (request?: Request): Promise<CurrentDlmUs
     return null;
   }
 
-  const fallbackDiscordAvatar = buildDiscordAvatarUrl(webSession.discordId, webSession.avatar);
-  const member = await prisma.member.findUnique({
-    where: { discordUserId: webSession.discordId },
-    select: {
-      discordUserId: true,
-      serverDisplayName: true,
-      totalBalance: true,
-      income: true,
-      recharge: true,
-      totalSpent: true,
-    },
-  });
-
-  const dlmUser = webSession.dlmId
-    ? await prisma.dlmUser.findUnique({
-        where: { dlmId: webSession.dlmId },
-        include: dlmUserWithMember,
-      })
-    : null;
-
-  if (webSession.dlmId && !dlmUser) {
-    return null;
-  }
-
-  const walletMirrorPatch = member
-    ? {
-        totalBalance: member.totalBalance,
-        income: member.income,
-        recharge: member.recharge,
-        totalSpent: member.totalSpent,
-      }
-    : {};
-
-  const ensured = dlmUser
-    ? await prisma.dlmUser.update({
-        where: { dlmId: dlmUser.dlmId },
-        data: {
-          discordUserId: webSession.discordId,
-          discordDisplayName: member?.serverDisplayName ?? webSession.username,
-          discordAvatarUrl: fallbackDiscordAvatar,
-          ...walletMirrorPatch,
-        },
-        include: dlmUserWithMember,
-      })
-    : await prisma.dlmUser.upsert({
-        where: { discordUserId: webSession.discordId },
-        update: {
-          discordDisplayName: member?.serverDisplayName ?? webSession.username,
-          discordAvatarUrl: fallbackDiscordAvatar,
-          ...walletMirrorPatch,
-        },
-        create: {
-          dlmId: generateDlmId(),
-          discordUserId: webSession.discordId,
-          discordDisplayName: member?.serverDisplayName ?? webSession.username,
-          discordAvatarUrl: fallbackDiscordAvatar,
-          ...walletMirrorPatch,
-        },
-        include: dlmUserWithMember,
+  const discordUserId = webSession.discordId;
+  const fallbackDiscordAvatar = buildDiscordAvatarUrl(discordUserId, webSession.avatar);
+  const ensured = await prisma.$transaction(async tx => {
+    // Take the DLM lock before reading the Member mirror. An older snapshot here
+    // can otherwise overwrite a payment made concurrently by the bot.
+    let dlmId = webSession.dlmId;
+    if (dlmId) {
+      const locked = await tx.dlmUser.updateMany({ where: { dlmId }, data: { discordUserId } });
+      if (!locked.count) return null;
+    } else {
+      const identity = await tx.dlmUser.upsert({
+        where: { discordUserId },
+        create: { dlmId: generateDlmId(), discordUserId },
+        update: { discordUserId },
+        select: { dlmId: true },
       });
+      dlmId = identity.dlmId;
+    }
+    const [member] = await tx.$queryRaw<Array<{
+      serverDisplayName: string | null;
+      totalBalance: Prisma.Decimal;
+      income: Prisma.Decimal;
+      recharge: Prisma.Decimal;
+      totalSpent: Prisma.Decimal;
+    }>>`SELECT "serverDisplayName", "totalBalance", "income", "recharge", "totalSpent"
+        FROM "Member" WHERE "discordUserId" = ${discordUserId} FOR UPDATE`;
+    return tx.dlmUser.update({
+      where: { dlmId },
+      data: {
+        discordDisplayName: member?.serverDisplayName ?? webSession.username,
+        discordAvatarUrl: fallbackDiscordAvatar,
+        ...(member && {
+          totalBalance: member.totalBalance,
+          income: member.income,
+          recharge: member.recharge,
+          totalSpent: member.totalSpent,
+        }),
+      },
+      include: dlmUserWithMember,
+    });
+  });
+  if (!ensured) return null;
 
   return {
     sessionSource: 'web',

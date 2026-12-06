@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { previewAccountMigrationTx, executeAccountMigrationTx, emptyAccountMigrationRoleSnapshot } from './account-migration';
 import { AccountProvider, MemberStatus, PointShopCartStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { lockDlmWalletsTx } from './dlm-wallet-lock';
+import { syncOrderFundingTx } from './order-funding';
 
 const DEC = (value: Prisma.Decimal | number | string | null | undefined) =>
   value instanceof Prisma.Decimal ? value : new Prisma.Decimal(value ?? 0);
@@ -389,6 +391,15 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
       null;
     const canonicalDiscordAvatarUrl = params.discordAvatarUrl ?? canonicalDlmUser.discordAvatarUrl ?? null;
 
+    await lockDlmWalletsTx(tx, [canonicalDlmUser, incomingDlmUser]);
+    // Capture each wallet's history while it still owns its original orders.
+    // Both locks are held until the merge and its new checkpoint commit.
+    const [{ at }] = await tx.$queryRaw<Array<{ at: Date }>>
+      `SELECT date_trunc('milliseconds', clock_timestamp()) AS at`;
+    const beforeTarget = await syncOrderFundingTx(tx, canonicalDlmUser,
+      DEC(canonicalDlmUser.member?.totalBalance ?? canonicalDlmUser.totalBalance), at);
+    const beforeSource = await syncOrderFundingTx(tx, incomingDlmUser, DEC(incomingDlmUser.totalBalance), at);
+
     await mergeOpenPointShopCartsTx(tx, {
       canonicalDlmId: canonicalDlmUser.dlmId,
       incomingDlmId: incomingDlmUser.dlmId,
@@ -510,6 +521,21 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
       }),
     ]);
 
+    // The bot validates both parts of the recorded payer identity before it
+    // accepts or settles. A previously WeChat-only order now has a bound host.
+    await tx.order.updateMany({
+      where: {
+        status: { in: ['PENDING', 'RUNNING'] },
+        OR: [
+          { hostDlmId: canonicalDlmUser.dlmId },
+          ...(incomingDlmUser.discordUserId
+            ? [{ hostDlmId: null, hostId: incomingDlmUser.discordUserId }]
+            : []),
+        ],
+      },
+      data: { hostDlmId: canonicalDlmUser.dlmId, hostId: canonicalDiscordUserId },
+    });
+
     await mergeLotteryPityTx(tx, {
       canonicalDlmId: canonicalDlmUser.dlmId,
       incomingDlmId: incomingDlmUser.dlmId,
@@ -587,6 +613,25 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
         ...mergedWithdrawAccounts,
       },
     });
+
+    const activeOrderIds = [...beforeTarget.orders.keys(), ...beforeSource.orders.keys()];
+    if (activeOrderIds.length) {
+      // The target's internal merge credit moves funds already accounted for
+      // on the source. Replaying it as an external top-up would charge time
+      // against the wrong pre-transfer balance.
+      const targetEvent = await tx.orderFundingBalanceEvent.findFirst({
+        where: { dlmId: canonicalDlmUser.dlmId },
+        orderBy: { id: 'desc' },
+        select: { id: true },
+      });
+      const mergedAt = new Date(Math.max(beforeTarget.at.getTime(), beforeSource.at.getTime()));
+      await tx.order.updateMany({
+        where: { id: { in: activeOrderIds } },
+        data: { fundingCheckedAt: mergedAt, fundingEventCursor: targetEvent?.id ?? BigInt(0) },
+      });
+      await syncOrderFundingTx(tx, { dlmId: canonicalDlmUser.dlmId, discordUserId: canonicalDiscordUserId },
+        mergedWallet.totalBalance, mergedAt);
+    }
 
     await tx.accountOwnership.updateMany({
       where: { currentDlmId: incomingDlmUser.dlmId },

@@ -27,6 +27,8 @@ export async function GET(request: Request) {
       workerId: true,
       unitPrice: true,
       totalMinutes: true,
+      fundingCheckedAt: true,
+      grossAmount: true,
       endedAt: true,
     },
   });
@@ -86,14 +88,9 @@ export async function GET(request: Request) {
       displayNo: order.displayNo,
       workerId: order.workerId,
       totalMinutes: order.totalMinutes,
-      totalAmount: (() => {
-        const minutes = Number(order.totalMinutes ?? 0);
-        const unitPrice = Number(order.unitPrice ?? 0); // 按小时计价
-        if (!Number.isFinite(minutes) || !Number.isFinite(unitPrice)) return undefined;
-        const billableMinutes = Math.max(0, minutes - 5); // 前 5 分钟免费
-        const amount = (unitPrice * billableMinutes) / 60;
-        return amount.toFixed(2);
-      })(),
+      totalAmount: order.fundingCheckedAt != null
+        ? order.grossAmount?.toFixed(2)
+        : (Number(order.unitPrice) * Math.max(0, Number(order.totalMinutes) - 5) / 60).toFixed(2),
       endedAt: order.endedAt,
     })),
   });

@@ -1,6 +1,9 @@
 import { FarmActionType, FarmSeedType, PeiwanStatus, Prisma } from '@prisma/client';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { prisma } from '@/lib/prisma';
+import { generateDlmId } from '@/lib/dlm-id';
+import { lockDlmWalletForUpdateTx } from '@/lib/dlm-wallet';
+import { syncOrderFundingTx } from '@/lib/order-funding';
 import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import {
   BALANCE_TO_COINS_RATE,
@@ -574,13 +577,28 @@ export async function exchangeBalanceToCoins(discordUserId: string, amount: stri
   if (!balanceAmount) throw new Error('请输入有效的余额数量');
 
   return prisma.$transaction(async (tx) => {
-    const member = await tx.member.findUnique({
+    const memberIdentity = await tx.member.findUnique({
+      where: { discordUserId },
+      select: { dlmUser: { select: { dlmId: true } } },
+    });
+    if (!memberIdentity) throw new Error('未找到成员资料');
+    // Older farm accounts may predate the DLM wallet. Acquire the same wallet
+    // lock as order settlement before reading money or changing farm assets.
+    const identity = memberIdentity.dlmUser ?? await tx.dlmUser.upsert({
+      where: { discordUserId },
+      create: { dlmId: generateDlmId(), discordUserId },
+      update: { discordUserId },
+      select: { dlmId: true },
+    });
+    const owner = await lockDlmWalletForUpdateTx(tx, identity);
+    if (owner.discordId !== discordUserId) throw new Error('未找到成员资料');
+    const member = await tx.member.findUniqueOrThrow({
       where: { discordUserId },
       select: { totalBalance: true, income: true, recharge: true },
     });
-    if (!member) throw new Error('未找到成员资料');
-    const totalBalance = DEC(member.totalBalance ?? 0);
-    if (totalBalance.lt(balanceAmount)) {
+    const totalBalance = member.totalBalance;
+    const { available } = await syncOrderFundingTx(tx, { dlmId: owner.dlmId, discordUserId }, totalBalance);
+    if (available.lt(balanceAmount)) {
       throw new Error('总余额不足');
     }
 
@@ -589,13 +607,14 @@ export async function exchangeBalanceToCoins(discordUserId: string, amount: stri
     const rechargeDeduction = balanceAmount.sub(incomeDeduction);
 
     const coinDelta = balanceAmount.mul(BALANCE_TO_COINS_RATE);
-    const balanceAfter = totalBalance.sub(balanceAmount);
-    await tx.member.update({
+    const walletAfter = await tx.member.update({
       where: { discordUserId },
       data: {
         income: { decrement: incomeDeduction },
         recharge: { decrement: rechargeDeduction },
+        totalBalance: { decrement: balanceAmount },
       },
+      select: { totalBalance: true, income: true, recharge: true },
     });
 
     await ensureFarmProfileTx(tx, discordUserId);
@@ -605,13 +624,14 @@ export async function exchangeBalanceToCoins(discordUserId: string, amount: stri
     });
 
     await recordWalletTransaction(tx, {
-        discordId: discordUserId,
-        thirdPartydiscordId: FARM_COUNTERPART_ID,
-        balanceBefore: totalBalance,
-        amountChange: balanceAmount.negated(),
-        balanceAfter,
-        typeOfTransaction: '农场兑换金币',
-    });
+      discordId: discordUserId,
+      dlmId: owner.dlmId,
+      thirdPartydiscordId: FARM_COUNTERPART_ID,
+      balanceBefore: totalBalance,
+      amountChange: balanceAmount.negated(),
+      balanceAfter: walletAfter.totalBalance,
+      typeOfTransaction: '农场兑换金币',
+    }, { walletBefore: member, walletAfter });
 
     await tx.farmActionLog.create({
       data: {

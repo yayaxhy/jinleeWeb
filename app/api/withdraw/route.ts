@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getCurrentDlmUser } from '@/lib/current-dlm-user';
 import { applyDlmWalletDeltaTx, getDlmWalletSnapshotTx, lockDlmWalletForUpdateTx } from '@/lib/dlm-wallet';
+import { syncOrderFundingTx } from '@/lib/order-funding';
+import { getWithdrawalBalance } from '@/lib/withdraw-balance';
 import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import { parseStoredWithdrawAccount } from '@/lib/withdrawAccounts';
 import {
@@ -54,17 +56,7 @@ type WithdrawalNotificationRequest = {
 
 async function buildWithdrawPagePayload(currentUser: NonNullable<Awaited<ReturnType<typeof getCurrentDlmUser>>>) {
   const withdrawCooldownMs = WITHDRAW_COOLDOWN_MS;
-  const [walletSnapshot, lastWithdraw, legacyAccounts] = await Promise.all([
-    prisma.dlmUser.findUnique({
-      where: { dlmId: currentUser.dlmId },
-      select: {
-        totalBalance: true,
-        income: true,
-        withdrawAccount1: true,
-        withdrawAccount2: true,
-        withdrawAccount3: true,
-      },
-    }),
+  const [lastWithdraw, legacyAccounts, withdrawalBalance] = await Promise.all([
     prisma.withdraw.findFirst({
       where: { dlmId: currentUser.dlmId },
       orderBy: { createdAt: 'desc' },
@@ -79,10 +71,10 @@ async function buildWithdrawPagePayload(currentUser: NonNullable<Awaited<ReturnT
           select: { account1: true, account2: true, account3: true },
         })
       : Promise.resolve(null),
+    getWithdrawalBalance(currentUser.dlmId),
   ]);
 
-  const totalBalance = currentUser.dlmUser.member?.totalBalance ?? walletSnapshot?.totalBalance ?? 0;
-  const income = currentUser.dlmUser.member?.income ?? walletSnapshot?.income ?? 0;
+  const { totalBalance, income, availableToWithdraw } = withdrawalBalance;
   const lastWithdrawAt = lastWithdraw?.createdAt ?? null;
   const nextAvailableAt =
     lastWithdrawAt !== null ? new Date(lastWithdrawAt.getTime() + withdrawCooldownMs) : null;
@@ -92,6 +84,7 @@ async function buildWithdrawPagePayload(currentUser: NonNullable<Awaited<ReturnT
     wallet: {
       totalBalance: totalBalance.toString(),
       income: income.toString(),
+      availableToWithdraw: availableToWithdraw.toString(),
     },
     lastWithdrawAt: lastWithdrawAt?.toISOString() ?? null,
     nextAvailableAt: nextAvailableAt?.toISOString() ?? null,
@@ -206,7 +199,7 @@ export async function POST(request: Request) {
         throw error;
       }
 
-      await lockDlmWalletForUpdateTx(tx, {
+      const owner = await lockDlmWalletForUpdateTx(tx, {
         dlmId: currentUser.dlmId,
         discordUserId: currentUser.discordUserId,
       });
@@ -233,7 +226,11 @@ export async function POST(request: Request) {
       const incomeDecimal = new Prisma.Decimal(walletSnapshot.income);
       const balanceDecimal = new Prisma.Decimal(walletSnapshot.totalBalance);
 
-      if (incomeDecimal.lt(amountDecimal) || balanceDecimal.lt(amountDecimal)) {
+      const { available } = await syncOrderFundingTx(tx, {
+        dlmId: owner.dlmId,
+        discordUserId: owner.memberKey,
+      }, balanceDecimal);
+      if (incomeDecimal.lt(amountDecimal) || available.lt(amountDecimal)) {
         throw new WithdrawError('insufficient_balance');
       }
 

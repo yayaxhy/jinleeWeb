@@ -7,6 +7,7 @@ import { WithdrawAccountsManager } from '@/components/profile/WithdrawAccountsMa
 import { getCurrentDlmUser } from '@/lib/current-dlm-user';
 import { formatAmountDown2 } from '@/lib/numberFormat';
 import { prisma } from '@/lib/prisma';
+import { getWithdrawalBalance } from '@/lib/withdraw-balance';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -21,15 +22,15 @@ export default async function WithdrawPage() {
     redirect('/');
   }
 
-  const totalBalance = currentUser.dlmUser.member?.totalBalance ?? currentUser.dlmUser.totalBalance;
-  const income = currentUser.dlmUser.member?.income ?? currentUser.dlmUser.income;
-
   const withdrawCooldownMs = 3 * 24 * 60 * 60 * 1000;
-  const lastWithdraw = await prisma.withdraw.findFirst({
-    where: { dlmId: currentUser.dlmId },
-    orderBy: { createdAt: 'desc' },
-    select: { createdAt: true },
-  });
+  const [{ totalBalance, availableToWithdraw }, lastWithdraw] = await Promise.all([
+    getWithdrawalBalance(currentUser.dlmId),
+    prisma.withdraw.findFirst({
+      where: { dlmId: currentUser.dlmId },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    }),
+  ]);
   const lastWithdrawAt = lastWithdraw?.createdAt ?? null;
   const nextAvailableAt =
     lastWithdrawAt !== null ? new Date(lastWithdrawAt.getTime() + withdrawCooldownMs) : null;
@@ -73,7 +74,7 @@ export default async function WithdrawPage() {
           </div>
           <div className="rounded-3xl border border-black/5 bg-white p-6 space-y-2">
             <p className="text-xs tracking-[0.4em] text-gray-500"><SiteText copyKey="site.app.profile.withdraw.page.c098616830c3" /></p>
-            <p className="text-3xl font-mono">{formatNumber(income)}</p>
+            <p className="text-3xl font-mono">{formatNumber(availableToWithdraw)}</p>
           </div>
         </div>
 
@@ -81,7 +82,7 @@ export default async function WithdrawPage() {
           <h2 className="text-xl font-semibold tracking-wide text-[#5c43a3]"><SiteText copyKey="site.app.profile.withdraw.page.39aa2acc468b" /></h2>
           
           <WithdrawForm
-            maxAmount={String(income ?? '0')}
+            maxAmount={availableToWithdraw.toString()}
             lastWithdrawAt={lastWithdrawAtIso}
             nextAvailableAt={nextAvailableAtIso}
             savedAccounts={savedAccounts ?? undefined}
