@@ -286,7 +286,7 @@ export const BOT_IMAGE_BINDINGS: readonly CopyImageBinding[] = [
       {
         "key": "bot.image.dispatch",
         "placement": "image",
-        "defaultSrc": "https://dlmclub.com/brand/dlm-v1/operations/01-order-dispatch.png"
+        "defaultSrc": "https://dlmclub.com/brand/dlm-v1/operations/01-order-dispatch.gif"
       }
     ]
   },
@@ -296,7 +296,7 @@ export const BOT_IMAGE_BINDINGS: readonly CopyImageBinding[] = [
       {
         "key": "bot.image.dispatch",
         "placement": "image",
-        "defaultSrc": "https://dlmclub.com/brand/dlm-v1/operations/01-order-dispatch.png"
+        "defaultSrc": "https://dlmclub.com/brand/dlm-v1/operations/01-order-dispatch.gif"
       }
     ]
   },

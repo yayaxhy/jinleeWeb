@@ -9,7 +9,7 @@ const operation = (file: string) => `${BRAND_ARTWORK_BASE_PATH}/operations/${fil
 const prize = (file: string) => `${BRAND_ARTWORK_BASE_PATH}/prizes/${file}`;
 
 export const OPERATION_ART = {
-  orderDispatch: operation('01-order-dispatch.png'),
+  orderDispatch: operation('01-order-dispatch.gif'),
   redEnvelope: operation('02-guild-red-envelope.png'),
   spendingLeaderboard: operation('03-spending-leaderboard.png'),
   incomeLeaderboard: operation('04-income-leaderboard.png'),

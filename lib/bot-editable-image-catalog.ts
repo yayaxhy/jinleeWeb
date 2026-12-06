@@ -7,7 +7,7 @@ export const BOT_IMAGE_CATALOG: readonly EditableCopyEntry[] = [
     "kind": "image",
     "label": "派单标题",
     "group": "派单与订单",
-    "defaultText": "https://dlmclub.com/brand/dlm-v1/operations/01-order-dispatch.png",
+    "defaultText": "https://dlmclub.com/brand/dlm-v1/operations/01-order-dispatch.gif",
     "variables": [],
     "requiredVariables": [],
     "maxLength": 2048,
