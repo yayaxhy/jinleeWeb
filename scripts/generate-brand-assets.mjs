@@ -38,5 +38,6 @@ await Promise.all([
   writeFile(at('app/favicon.ico'), Buffer.concat([header, ...frames])),
   png(180).then((buffer) => writeFile(at('app/apple-icon.png'), buffer)),
   png(1200, 630).then((buffer) => writeFile(at('public/og-dlmclub-logo.png'), buffer)),
+  png(1200, 630).then((buffer) => writeFile(at('public/og-dlmclub-logo-transparent-v2.png'), buffer)),
 ]);
 console.log('Exported DLMClub favicon, Apple icon and 1200×630 sharing image. Original logo and old favicon retained.');

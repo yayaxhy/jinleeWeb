@@ -43,6 +43,8 @@ export type PointShopItemView = {
   stock: number | null;
   deliveryType: PointShopDeliveryType;
   balanceCreditAmount: Prisma.Decimal | null;
+  voucherRule: CustomVoucherRule | null;
+  couponExpireDays: number | null;
   isCustom: boolean;
 };
 
@@ -282,6 +284,7 @@ export async function getPointShopDashboard(identity: PointShopUserIdentity): Pr
           deliveryType: true,
           balanceCreditAmount: true,
           voucherRule: true,
+          couponExpireDays: true,
         },
       }),
       loadOpenCartViewTx(tx, identity),
@@ -289,7 +292,11 @@ export async function getPointShopDashboard(identity: PointShopUserIdentity): Pr
 
     return {
       points,
-      items: items.map(({ voucherRule, ...item }) => ({ ...item, isCustom: voucherRule !== null })),
+      items: items.map(({ voucherRule, ...item }) => ({
+        ...item,
+        voucherRule: parseCustomVoucherRule(voucherRule),
+        isCustom: voucherRule !== null,
+      })),
       cart,
     };
   });

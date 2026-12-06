@@ -17,7 +17,7 @@ export const SITE_IMAGE_CATALOG: readonly EditableCopyEntry[] = [
     "kind": "image",
     "group": "网站 · 首页与公共导航",
     "label": "点了么娱乐公会 Logo",
-    "defaultText": "/og-dlmclub-logo.png",
+    "defaultText": "/og-dlmclub-logo-transparent-v2.png",
     "variables": [],
     "maxLength": 2048,
     "source": "app/layout.tsx:46"

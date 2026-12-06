@@ -9,6 +9,6 @@ export const SUPPORT_DISCORD_PROFILE_URL = `https://discord.com/users/${SUPPORT_
 export const RECHARGE_DESCRIPTION = `${SITE_NAME}账户充值`;
 export const SITE_DESCRIPTION =
   '点了么娱乐公会 DLMClub 是欧洲最智能的陪玩公会，专注欧服陪玩，24 小时客服全天候为您服务。我们提供 Valorant/无畏契约、英雄联盟、三角洲、Overwatch/OW 等游戏陪玩服务。';
-export const SITE_OG_IMAGE = '/og-dlmclub-logo.png';
+export const SITE_OG_IMAGE = '/og-dlmclub-logo-transparent-v2.png';
 export const SITE_OG_IMAGE_WIDTH = 1200;
 export const SITE_OG_IMAGE_HEIGHT = 630;

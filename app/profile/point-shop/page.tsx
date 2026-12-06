@@ -35,6 +35,8 @@ export default async function PointShopPage() {
       stock: item.stock,
       deliveryType: item.deliveryType,
       balanceCreditAmount: decToString(item.balanceCreditAmount),
+      voucherRule: item.voucherRule,
+      couponExpireDays: item.couponExpireDays,
       isCustom: item.isCustom,
     })),
     cart: dashboard.cart

@@ -12,7 +12,7 @@ const json = (value: unknown, status = 200) => Response.json(value, {
   status, headers: { 'Cache-Control': 'private, no-store' },
 });
 
-async function readJson(request: Request): Promise<unknown> {
+export async function readKnowledgeAdminJson(request: Request): Promise<unknown> {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new KnowledgeAccessError(415, 'invalid_content_type');
   }
@@ -46,7 +46,7 @@ export async function handleKnowledgeAccessAdmin(request: Request, deps: Depende
     if ([...new URL(request.url).searchParams.keys()].length) throw new KnowledgeAccessError(400, 'invalid_query');
     if (request.method === 'GET') return json({ ok: true, ...await deps.load() });
     if (!isSameOriginKnowledgeWrite(request, deps.publicUrl)) return json({ ok: false, error: 'invalid_origin' }, 403);
-    return json({ ok: true, ...await deps.save(await readJson(request), session.discordId) });
+    return json({ ok: true, ...await deps.save(await readKnowledgeAdminJson(request), session.discordId) });
   } catch (error) {
     if (error instanceof KnowledgeAccessError) {
       return json({ ok: false, error: error.code, ...(error.field ? { field: error.field } : {}) }, error.status);

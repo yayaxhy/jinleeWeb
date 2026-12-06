@@ -9,6 +9,7 @@ import { getCurrentDlmUser } from '@/lib/current-dlm-user';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { DiscountUsageButton } from '@/components/profile/DiscountUsageButton';
 import { GiftUsageButton, SelfUseButton } from '@/components/profile/GiftAndSelfUseButtons';
+import { CustomVoucherDetails } from '@/components/profile/CustomVoucherDetails';
 import {
   CommissionVoucherButton,
   FlowVoucherButton,
@@ -366,6 +367,7 @@ export default async function BagPage() {
                                 </div>
                               ) : null}
                               <p className="text-lg font-semibold text-[#171717]">{item.isCustom ? prizeName : <SiteText namespace="site.lib.vouchercatalog" value={prizeName} />}</p>
+                              {item.isCustom && item.customRule && <CustomVoucherDetails rule={item.customRule} showUsage />}
                               <p className="text-sm text-gray-500">{isUsed ? <SiteText copyKey="site.app.profile.bag.page.03b2f370ae5c" /> : <SiteText copyKey="site.app.profile.bag.page.3144a998f054" />}：{metaTime}</p>
                               {isBlockStackVoucher ? (
                                 <p className="text-xs text-[#7a5b14]"><SiteText copyKey="site.app.profile.bag.page.5001c27f2bab" /></p>

@@ -31,6 +31,13 @@ function openEditor(item: PointShopAdminItem | null): Editor {
     giftName: rule?.kind === 'GIFT' ? rule.giftName : '', free: rule?.kind === 'GIFT' ? rule.payRate === '0' : true,
   };
 }
+function hasUnsavedChanges(editor: Editor | null) {
+  if (!editor) return false;
+  const original = openEditor(editor.original);
+  return (Object.keys(original) as Array<keyof Editor>).some((key) => key !== 'original' && editor[key] !== original[key]);
+}
+class PointShopRequestError extends Error {}
+const requestErrorText = (error: unknown) => error instanceof PointShopRequestError ? error.message : '操作失败，请重试';
 
 export function PointShopAdminManager() {
   const baseId = useId();
@@ -38,32 +45,119 @@ export function PointShopAdminManager() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [editorConflict, setEditorConflict] = useState(false);
   const uploadInFlight = useRef(false);
+  const refreshInFlight = useRef(false);
   const imageInput = useRef<HTMLInputElement>(null);
+  const editorDialog = useRef<HTMLDialogElement>(null);
+  const editorBody = useRef<HTMLDivElement>(null);
+  const editorNotice = useRef<HTMLParagraphElement>(null);
+  const writeInFlight = useRef(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [editorMessage, setEditorMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const editorOpen = editor !== null;
+  const dirty = hasUnsavedChanges(editor);
 
   async function load(signal?: AbortSignal) {
     const response = await fetch(endpoint, { cache: 'no-store', signal });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || '操作失败，请重试');
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw new PointShopRequestError(result?.error || '操作失败，请重试');
+    if (!result || !Array.isArray(result.items) || !Array.isArray(result.gifts)) throw new PointShopRequestError('操作失败，请重试');
     setData(result);
+    setNeedsRefresh(false);
+    return result as PointShopAdminData;
   }
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal).catch((error: unknown) => {
-      if (!controller.signal.aborted) setMessage({ error: true, text: error instanceof Error ? error.message : '操作失败，请重试' });
-    });
+      if (!controller.signal.aborted) setMessage({ error: true, text: requestErrorText(error) });
+    }).finally(() => { if (!controller.signal.aborted) setInitialLoading(false); });
     return () => controller.abort();
   }, []);
+  useEffect(() => {
+    if (!editorOpen || !editorDialog.current) return;
+    const dialog = editorDialog.current;
+    const previousOverflow = document.body.style.overflow;
+    if (!dialog.open) dialog.showModal();
+    document.body.style.overflow = 'hidden';
+    dialog.querySelector<HTMLElement>('[data-editor-heading]')?.focus();
+    return () => {
+      dialog.close();
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [editorOpen]);
+  useEffect(() => {
+    if (editorMessage) editorNotice.current?.focus();
+  }, [editorMessage]);
+  useEffect(() => {
+    if (!dirty && !uploading) return;
+    const confirmLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', confirmLeaving);
+    return () => window.removeEventListener('beforeunload', confirmLeaving);
+  }, [dirty, uploading]);
+
+  function beginEditor(item: PointShopAdminItem | null) {
+    if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current) return;
+    if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
+    setEditor(openEditor(item));
+    setEditorConflict(false);
+    setEditorMessage(null);
+    setMessage(null);
+  }
+  function closeEditor() {
+    if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current) return;
+    if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
+    editorDialog.current?.close();
+    setEditor(null);
+    setEditorMessage(null);
+    setEditorConflict(false);
+  }
+
+  async function refreshList() {
+    if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    setMessage(null);
+    try { await load(); }
+    catch (error) { setMessage({ error: true, text: requestErrorText(error) }); }
+    finally { refreshInFlight.current = false; setRefreshing(false); }
+  }
+  async function reloadEditor() {
+    if (!editor?.original || writeInFlight.current || uploadInFlight.current || refreshInFlight.current) return;
+    if (!window.confirm('重新载入会丢弃当前修改，是否继续？')) return;
+    const id = editor.original.id;
+    refreshInFlight.current = true;
+    setRefreshing(true);
+    try {
+      const fresh = await load();
+      const current = fresh.items.find((item) => item.id === id);
+      if (!current) throw new PointShopRequestError('该券已被修改，请刷新后重试');
+      // Rebuild every field, including stock, from the new server snapshot.
+      setEditor(openEditor(current));
+      setEditorMessage(null);
+      setEditorConflict(false);
+      editorBody.current?.scrollTo({ top: 0 });
+      editorDialog.current?.querySelector<HTMLElement>('[data-editor-heading]')?.focus();
+    } catch (error) { setEditorMessage({ error: true, text: requestErrorText(error) }); }
+    finally { refreshInFlight.current = false; setRefreshing(false); }
+  }
 
   function change<K extends keyof Editor>(key: K, value: Editor[K]) {
     setEditor((current) => current ? { ...current, [key]: value } : null);
   }
   async function uploadImage(file: File) {
-    if (busy || uploadInFlight.current) return;
+    if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current) return;
     uploadInFlight.current = true;
     setUploading(true);
-    setMessage(null);
+    setEditorMessage(null);
     try {
       if (file.size > COPY_IMAGE_MAX_BYTES) throw new Error(copyImageFailureMessage('too_large'));
       const response = await fetch(`${endpoint}/image`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
@@ -74,37 +168,52 @@ export function PointShopAdminManager() {
       }
       change('imageUrl', result.url);
     } catch (error) {
-      setMessage({ error: true, text: error instanceof Error && error.message.startsWith('图片') ? error.message : copyImageFailureMessage('upload_failed') });
+      setEditorMessage({ error: true, text: error instanceof Error && error.message.startsWith('图片') ? error.message : copyImageFailureMessage('upload_failed') });
     } finally {
       uploadInFlight.current = false;
       setUploading(false);
     }
   }
-  async function write(payload: Record<string, unknown>, create: boolean, success: string) {
-    if (busy || uploadInFlight.current) return;
+  async function write(payload: Record<string, unknown>, create: boolean, success: string, fromEditor = false) {
+    if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current || (fromEditor && editorConflict)) return;
+    writeInFlight.current = true;
     setBusy(true);
-    setMessage(null);
+    if (fromEditor) setEditorMessage(null);
+    else setMessage(null);
     try {
       const response = await fetch(endpoint, {
         method: create ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        if (response.status === 409) await load();
-        throw new Error(result.error || '操作失败，请重试');
+        if (response.status === 409) {
+          if (fromEditor) setEditorConflict(true);
+          await load().catch(() => { setNeedsRefresh(true); });
+        }
+        throw new PointShopRequestError(result.error || '操作失败，请重试');
       }
-      setEditor(null);
-      await load();
+      if (fromEditor) {
+        editorDialog.current?.close();
+        setEditor(null);
+      }
       setMessage({ text: success, error: false });
+      // The mutation has completed. A later list refresh must not turn it into
+      // a failed save or encourage the administrator to submit a duplicate.
+      await load().catch(() => {
+        setNeedsRefresh(true);
+        setMessage({ text: '已保存，列表刷新失败，请刷新列表查看。', error: false });
+      });
     } catch (error) {
-      setMessage({ error: true, text: error instanceof Error ? error.message : '操作失败，请重试' });
-    } finally { setBusy(false); }
+      const notice = { error: true, text: requestErrorText(error) };
+      if (fromEditor) setEditorMessage(notice);
+      else setMessage(notice);
+    } finally { writeInFlight.current = false; setBusy(false); }
   }
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editor) return;
+    if (!editor || editorConflict) return;
     if (editor.original?.canEditVoucher === false) {
-      void write({ action: 'image', id: editor.original.id, expectedUpdatedAt: editor.original.updatedAt, imageUrl: editor.imageUrl }, false, '已保存');
+      void write({ action: 'image', id: editor.original.id, expectedUpdatedAt: editor.original.updatedAt, imageUrl: editor.imageUrl }, false, '已保存', true);
       return;
     }
     const legacy = !!editor.original && !editor.original.voucherRule;
@@ -118,76 +227,130 @@ export function PointShopAdminManager() {
       imageUrl: editor.imageUrl,
       stock: editor.unlimited ? null : Number(editor.stock), couponExpireDays: Number(editor.couponExpireDays),
       sortOrder: Number(editor.sortOrder), isActive: editor.isActive, voucherRule,
-    }, !editor.original, '已保存');
+    }, !editor.original, '已保存', true);
   }
 
-  const field = (key: keyof Editor, label: string, control: React.ReactNode) => <div className="space-y-2">
+  const field = (key: keyof Editor, label: string, control: React.ReactNode, help?: string) => <div className="space-y-2">
     <label htmlFor={`${baseId}-${key}`} className="text-sm text-white/75">{label}</label>{control}
+    {help && <p id={`${baseId}-${key}-help`} className="text-xs leading-5 text-white/50">{help}</p>}
   </div>;
-  const numberField = (key: 'pointsCost' | 'stock' | 'couponExpireDays' | 'sortOrder' | 'discount' | 'maxDiscountAmount', label: string, min: string, step = '1', max?: string) =>
+  const numberField = (key: 'pointsCost' | 'stock' | 'couponExpireDays' | 'sortOrder' | 'discount' | 'maxDiscountAmount', label: string, min: string, step = '1', max?: string, help?: string) =>
     field(key, label, <input id={`${baseId}-${key}`} className={input} type="number" min={min} max={max} step={step} required
-      value={editor?.[key] ?? ''} onChange={(event) => change(key, event.target.value)} />);
+      aria-describedby={help ? `${baseId}-${key}-help` : undefined}
+      value={editor?.[key] ?? ''} onChange={(event) => change(key, event.target.value)} />, help);
   const legacy = !!editor?.original && !editor.original.voucherRule;
   const imageOnly = editor?.original?.canEditVoucher === false;
-  const working = busy || uploading;
+  const working = busy || uploading || refreshing;
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visibleItems = data?.items.filter((item) => item.name.toLocaleLowerCase().includes(normalizedQuery) &&
+    (filter === 'all' || item.isActive === (filter === 'active'))) ?? [];
+  const filtered = !!query || filter !== 'all';
 
-  return <div className="space-y-6" aria-busy={working || !data}>
+  return <div className="space-y-6" aria-busy={working || initialLoading}>
     {message && <p role={message.error ? 'alert' : 'status'} className={`rounded-xl border px-4 py-3 text-sm ${message.error ? 'border-red-400/30 text-red-200' : 'border-emerald-400/30 text-emerald-200'}`}>{message.text}</p>}
-    <button className={button} disabled={working || !data} onClick={() => { setEditor(openEditor(null)); setMessage(null); }}>新增券</button>
+    <div className="space-y-4 rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-5">
+      <div className="flex flex-wrap gap-3">
+        <div className="min-w-0 flex-1 basis-56">
+          <label htmlFor={`${baseId}-search`} className="sr-only">搜索商品名称</label>
+          <input id={`${baseId}-search`} type="search" className={input} placeholder="搜索商品名称" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </div>
+        <button className={button} disabled={working || initialLoading} onClick={() => void refreshList()}>{data ? '刷新列表' : '重试'}</button>
+        <button className={`${button} bg-violet-600/50`} disabled={working || !data || needsRefresh} onClick={() => beginEditor(null)}>新增券</button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {([['all', '全部商品'], ['active', '已上架'], ['inactive', '已下架']] as const).map(([value, label]) => <button
+          key={value} type="button" aria-pressed={filter === value} className={`${button} ${filter === value ? 'border-violet-400/60 bg-violet-500/20 text-violet-100' : 'text-white/60'}`}
+          onClick={() => setFilter(value)}>{label}</button>)}
+        {filtered && <button type="button" className={`${button} text-white/60`} onClick={() => { setQuery(''); setFilter('all'); }}>清除筛选</button>}
+      </div>
+    </div>
 
-    {editor && <form onSubmit={save} className="space-y-5 rounded-2xl border border-white/15 bg-white/5 p-5">
-      <h2 className="text-xl font-semibold">{editor.original ? '编辑' : '新增券'}</h2>
-      {imageOnly && <p className="break-words text-white/75">{editor.name}</p>}
-      <fieldset disabled={working} className="grid min-w-0 gap-5 md:grid-cols-2">
-        <div className="space-y-3 md:col-span-2">
-          <label htmlFor={`${baseId}-imageUrl`} className="text-sm text-white/75">商品图片</label>
-          <div className="max-w-xs"><PointShopProductImage imageUrl={editor.imageUrl} /></div>
-          <input ref={imageInput} id={`${baseId}-imageUrl`} type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" className="sr-only" tabIndex={-1}
-            onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadImage(file); }} />
-          <button type="button" className={button} disabled={working} onClick={() => imageInput.current?.click()}>{uploading ? '上传中…' : editor.imageUrl ? '更换图片' : '上传图片'}</button>
-        </div>
+    {editor && <dialog ref={editorDialog} aria-labelledby={`${baseId}-editor-title`} onCancel={(event) => { event.preventDefault(); closeEditor(); }}
+      className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-4xl overflow-hidden rounded-3xl border border-white/15 bg-[#101018] p-0 text-white shadow-2xl backdrop:bg-black/70">
+      <form onSubmit={save} className="flex max-h-[90dvh] min-h-0 flex-col">
+      <div className="shrink-0 border-b border-white/10 px-5 py-4 sm:px-7">
+        <h2 id={`${baseId}-editor-title`} data-editor-heading tabIndex={-1} className="text-xl font-semibold outline-none">{editor.original ? '编辑' : '新增券'}</h2>
+        {editor.original && <p className="mt-1 break-words text-sm text-white/60">{editor.name}</p>}
+      </div>
+      <div ref={editorBody} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5 sm:p-7">
+      {editorMessage && <p ref={editorNotice} tabIndex={-1} role={editorMessage.error ? 'alert' : 'status'} className="rounded-xl border border-red-400/30 bg-red-400/5 px-4 py-3 text-sm text-red-200 outline-none">{editorMessage.text}</p>}
+      {editorConflict && <button type="button" className={button} disabled={working} onClick={() => void reloadEditor()}>重新载入商品</button>}
+      <fieldset disabled={working} className="min-w-0 space-y-7">
+        <section aria-labelledby={`${baseId}-information-heading`} className="space-y-4">
+          <h3 id={`${baseId}-information-heading`} className="font-semibold text-white/90">商品信息</h3>
+          {imageOnly && <p className="text-sm leading-6 text-white/60">此商品仅支持修改图片。</p>}
+          <div className="grid min-w-0 gap-5 sm:grid-cols-[13rem_minmax(0,1fr)]">
+            <div className="space-y-3">
+              <label htmlFor={`${baseId}-imageUrl`} className="text-sm text-white/75">商品图片</label>
+              <div className="max-w-[13rem]"><PointShopProductImage imageUrl={editor.imageUrl} /></div>
+              <input ref={imageInput} id={`${baseId}-imageUrl`} type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" className="sr-only" tabIndex={-1}
+                aria-describedby={`${baseId}-image-help`} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadImage(file); }} />
+              <button type="button" className={button} disabled={working} onClick={() => imageInput.current?.click()}>{uploading ? '上传中…' : editor.imageUrl ? '更换图片' : '上传图片'}</button>
+              <p id={`${baseId}-image-help`} className="text-xs leading-5 text-white/50">图片上传后，点击保存才会生效。</p>
+            </div>
+            {!imageOnly && <div className="min-w-0 space-y-5">
+              {field('name', '券名称', <input id={`${baseId}-name`} className={input} value={editor.name} required maxLength={100} disabled={legacy} onChange={(event) => change('name', event.target.value)} />)}
+              {field('description', '券说明', <textarea id={`${baseId}-description`} rows={4} className={input} value={editor.description} maxLength={1000} onChange={(event) => change('description', event.target.value)} />)}
+            </div>}
+          </div>
+        </section>
         {!imageOnly && <>
-        {field('name', '券名称', <input id={`${baseId}-name`} className={input} value={editor.name} required maxLength={100} disabled={legacy} onChange={(event) => change('name', event.target.value)} />)}
-        {field('description', '券说明', <textarea id={`${baseId}-description`} className={input} value={editor.description} maxLength={1000} onChange={(event) => change('description', event.target.value)} />)}
-        {!legacy && <>
-          {field('kind', '券类型', <select id={`${baseId}-kind`} className={input} value={editor.kind} onChange={(event) => change('kind', event.target.value as Editor['kind'])}>
-            <option value="ORDER_DISCOUNT">订单折扣券</option><option value="GIFT">指定礼物券</option>
-          </select>)}
-          {editor.kind === 'GIFT' && <>
-            {field('giftName', '指定礼物', <select id={`${baseId}-giftName`} className={input} required value={editor.giftName} onChange={(event) => change('giftName', event.target.value)}>
-              <option value="" />
-              {[...new Set([...(data?.gifts ?? []), ...(editor.giftName ? [editor.giftName] : [])])].map((name) => <option key={name} value={name}>{name}</option>)}
-            </select>)}
-            <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={editor.free} onChange={(event) => {
-              change('free', event.target.checked);
-              if (!event.target.checked && Number(editor.discount) <= 0) change('discount', '9');
-            }} />免费兑换</label>
-          </>}
-          {(editor.kind === 'ORDER_DISCOUNT' || !editor.free) && numberField('discount', '折扣', '0.001', '0.001', '9.999')}
-          {editor.kind === 'ORDER_DISCOUNT' && numberField('maxDiscountAmount', '最高优惠金额', '0.0001', '0.0001')}
-        </>}
-        {numberField('pointsCost', '兑换积分', '0.0001', '0.0001')}
-        <div className="space-y-2">
-          <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={editor.unlimited} onChange={(event) => change('unlimited', event.target.checked)} />不限量</label>
-          {!editor.unlimited && numberField('stock', '库存', '0', '1', '2147483647')}
-        </div>
-        {numberField('couponExpireDays', '有效天数', '1', '1', '36500')}
-        {numberField('sortOrder', '排序', '0', '1', '2147483647')}
-        <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={editor.isActive} onChange={(event) => change('isActive', event.target.checked)} />上架</label>
+          <section aria-labelledby={`${baseId}-effect-heading`} className="space-y-4 border-t border-white/10 pt-6">
+            <h3 id={`${baseId}-effect-heading`} className="font-semibold text-white/90">券效果</h3>
+            {legacy ? <p className="text-sm leading-6 text-white/60">原有券的名称和券效果不能修改。</p> : <>
+              <div className="grid min-w-0 gap-5 md:grid-cols-2">
+                {field('kind', '券类型', <select id={`${baseId}-kind`} className={input} value={editor.kind} onChange={(event) => change('kind', event.target.value as Editor['kind'])}>
+                  <option value="ORDER_DISCOUNT">订单折扣券</option><option value="GIFT">指定礼物券</option>
+                </select>)}
+                {editor.kind === 'GIFT' && <>
+                  {field('giftName', '指定礼物', <select id={`${baseId}-giftName`} className={input} required value={editor.giftName} onChange={(event) => change('giftName', event.target.value)}>
+                    <option value="" />
+                    {[...new Set([...(data?.gifts ?? []), ...(editor.giftName ? [editor.giftName] : [])])].map((name) => <option key={name} value={name}>{name}</option>)}
+                  </select>)}
+                  <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={editor.free} onChange={(event) => {
+                    change('free', event.target.checked);
+                    if (!event.target.checked && Number(editor.discount) <= 0) change('discount', '9');
+                  }} />免费兑换</label>
+                </>}
+                {(editor.kind === 'ORDER_DISCOUNT' || !editor.free) && numberField('discount', '折扣', '0.001', '0.001', '9.999', '例如：8.5 表示 8.5 折。')}
+                {editor.kind === 'ORDER_DISCOUNT' && numberField('maxDiscountAmount', '最高优惠金额', '0.0001', '0.0001', undefined, '每张券最多返还的金额，单位：元。')}
+              </div>
+              {editor.original && <p className="text-xs leading-5 text-white/50">修改券效果只影响后续兑换，已兑换的券保留原规则。</p>}
+            </>}
+          </section>
+          <section aria-labelledby={`${baseId}-redemption-heading`} className="space-y-4 border-t border-white/10 pt-6">
+            <h3 id={`${baseId}-redemption-heading`} className="font-semibold text-white/90">兑换设置</h3>
+            <div className="grid min-w-0 gap-5 md:grid-cols-2">
+              {numberField('pointsCost', '兑换积分', '0.0001', '0.0001')}
+              <div className="space-y-2">
+                <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={editor.unlimited} onChange={(event) => change('unlimited', event.target.checked)} />不限量</label>
+                {!editor.unlimited && numberField('stock', '库存', '0', '1', '2147483647')}
+              </div>
+              {numberField('couponExpireDays', '有效天数', '1', '1', '36500', '有效期从兑换成功时开始计算。')}
+              {numberField('sortOrder', '排序', '0', '1', '2147483647', '数字越小，展示越靠前。')}
+            </div>
+            <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={editor.isActive} onChange={(event) => change('isActive', event.target.checked)} />上架</label>
+            <p className="text-xs leading-5 text-white/50">下架后将停止新的兑换，已兑换的券仍按原规则使用。</p>
+          </section>
         </>}
       </fieldset>
-      <div className="flex gap-3"><button className={`${button} bg-violet-600/50`} type="submit" disabled={working}>{busy ? '保存中…' : '保存'}</button>
-        <button className={button} type="button" disabled={working} onClick={() => setEditor(null)}>取消</button></div>
-    </form>}
+      </div>
+      <div className="flex shrink-0 justify-end gap-3 border-t border-white/10 bg-[#101018] px-5 py-4 sm:px-7">
+        <button className={button} type="button" disabled={working} onClick={closeEditor}>取消</button>
+        <button className={`${button} bg-violet-600/50`} type="submit" disabled={working || editorConflict}>{busy ? '保存中…' : '保存'}</button>
+      </div>
+    </form></dialog>}
 
-    {!data && !message && <div className="h-32 animate-pulse rounded-2xl bg-white/5" />}
-    <div className="grid gap-4 md:grid-cols-2">
-      {data?.items.map((item, index) => <article key={item.id} className="space-y-4 rounded-2xl border border-white/15 bg-white/5 p-5" aria-labelledby={`${baseId}-item-${index}`}>
-        <PointShopProductImage imageUrl={item.imageUrl} />
+    {!data && initialLoading && <div className="h-32 animate-pulse rounded-2xl bg-white/5" />}
+    {data && visibleItems.length === 0 && <p className="rounded-2xl border border-dashed border-white/15 px-5 py-10 text-center text-sm text-white/60">没有匹配的商品</p>}
+    <div className="space-y-3">
+      {visibleItems.map((item, index) => <article key={item.id} className="grid min-w-0 gap-4 rounded-2xl border border-white/15 bg-white/[0.035] p-4 sm:grid-cols-[7rem_minmax(0,1fr)] sm:p-5" aria-labelledby={`${baseId}-item-${index}`}>
+        <div className="w-24 sm:w-full"><PointShopProductImage imageUrl={item.imageUrl} /></div>
+        <div className="min-w-0 space-y-3">
         <div className="flex items-start justify-between gap-3"><h2 id={`${baseId}-item-${index}`} className="break-words text-lg font-semibold">{item.name}</h2>
           <span className={`shrink-0 text-sm ${item.isActive ? 'text-emerald-300' : 'text-white/50'}`}>{item.isActive ? '已上架' : '已下架'}</span></div>
         {item.description && <p className="whitespace-pre-wrap break-words text-sm text-white/65">{item.description}</p>}
-        <dl className="grid grid-cols-2 gap-3 text-sm">
+        <dl className="grid grid-cols-2 gap-x-5 gap-y-3 text-sm sm:grid-cols-3 xl:grid-cols-4">
           <div><dt className="text-white/50">兑换积分</dt><dd>{item.pointsCost}</dd></div>
           <div><dt className="text-white/50">库存</dt><dd>{item.stock ?? '不限量'}</dd></div>
           {item.canEditVoucher && <div><dt className="text-white/50">有效天数</dt><dd>{item.couponExpireDays ?? 30}</dd></div>}
@@ -200,8 +363,9 @@ export function PointShopAdminManager() {
           </>}
         </dl>
         <div className="flex flex-wrap gap-3">
-          <button className={button} disabled={working} aria-describedby={`${baseId}-item-${index}`} onClick={() => { setEditor(openEditor(item)); setMessage(null); }}>编辑</button>
-          {item.canEditVoucher && <button className={button} disabled={working} aria-describedby={`${baseId}-item-${index}`} onClick={() => void write({ action: 'toggle', id: item.id, expectedUpdatedAt: item.updatedAt, isActive: !item.isActive }, false, item.isActive ? '已下架' : '已上架')}>{item.isActive ? '下架' : '上架'}</button>}
+          <button className={button} disabled={working || needsRefresh} aria-describedby={`${baseId}-item-${index}`} onClick={() => beginEditor(item)}>编辑</button>
+          {item.canEditVoucher && <button className={button} disabled={working || needsRefresh} aria-describedby={`${baseId}-item-${index}`} onClick={() => void write({ action: 'toggle', id: item.id, expectedUpdatedAt: item.updatedAt, isActive: !item.isActive }, false, item.isActive ? '已下架' : '已上架')}>{item.isActive ? '下架' : '上架'}</button>}
+        </div>
         </div>
       </article>)}
     </div>

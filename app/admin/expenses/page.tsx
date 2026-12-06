@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getServerSession } from '@/lib/session';
-import { canViewTransactions, isHowardReadOnlyDiscordId } from '@/lib/admin';
+import { canViewRevenue, canViewTransactions, isHowardReadOnlyDiscordId } from '@/lib/admin';
 import { formatAmountDown2 } from '@/lib/numberFormat';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 
@@ -181,12 +181,14 @@ export default async function AdminExpensesPage(props: PageProps) {
             <p className="text-sm text-white/60">支持筛选、分页和 Excel 下载。</p>
           </div>
           <div className="flex items-center gap-2">
-            <Link
-              href="/admin/revenue"
-              className="inline-flex items-center justify-center rounded-full border border-white/20 px-4 py-2 text-sm text-white hover:bg-white/10"
-            >
-              返回查看收益
-            </Link>
+            {canViewRevenue(session.discordId) && (
+              <Link
+                href="/admin/revenue"
+                className="inline-flex items-center justify-center rounded-full border border-white/20 px-4 py-2 text-sm text-white hover:bg-white/10"
+              >
+                返回查看收益
+              </Link>
+            )}
             <Link
               href="/admin"
               className="inline-flex items-center justify-center rounded-full border border-white/20 px-4 py-2 text-sm text-white hover:bg-white/10"

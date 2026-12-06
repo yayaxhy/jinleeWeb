@@ -3,6 +3,7 @@ import { SiteText, useSiteCopy } from "@/components/SiteCopyProvider";
 
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { dispatchGames, type DispatchDraft } from "@/lib/dispatch-draft";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
 
 type Tab =
@@ -158,18 +159,6 @@ const tabs: Array<{ id: Tab; label: string; short: string }> = [
   { id: "wallet", label: "账户", short: "账户" },
 ];
 
-const dispatchGames = [
-  "LOL",
-  "VAL",
-  "CSGO",
-  "NARAKA",
-  "APEX",
-  "OW",
-  "DELTA",
-  "DOTA",
-  "COD",
-  "CHAT",
-];
 const dispatchTags = ["技术", "聊天", "唱歌"];
 
 const money = (value: string | number | null | undefined) => {
@@ -255,17 +244,9 @@ function StateBadge({ state }: { state: string }) {
   );
 }
 
-export function GuildConsole() {
+export function GuildConsole({ initialTab, draft }: { initialTab: Tab; draft: DispatchDraft | null }) {
   const siteCopy = useSiteCopy();
-  const [tab, setTab] = useState<Tab>(() => {
-    const requested =
-      typeof window === "undefined"
-        ? null
-        : new URLSearchParams(window.location.search).get("tab");
-    return tabs.some((item) => item.id === requested)
-      ? (requested as Tab)
-      : "home";
-  });
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [showNotifications, setShowNotifications] = useState(false);
   const [me, setMe] = useState<MePayload | null>(null);
   const [companions, setCompanions] = useState<Peiwan[]>([]);
@@ -286,9 +267,9 @@ export function GuildConsole() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [dispatchFormOpen, setDispatchFormOpen] = useState(false);
-  const [dispatchRequirement, setDispatchRequirement] = useState("");
-  const [dispatchGame, setDispatchGame] = useState("");
+  const [dispatchFormOpen, setDispatchFormOpen] = useState(Boolean(draft));
+  const [dispatchRequirement, setDispatchRequirement] = useState(draft?.requirement ?? "");
+  const [dispatchGame, setDispatchGame] = useState(draft?.game ?? "");
   const [selectedDispatchTags, setSelectedDispatchTags] = useState<string[]>(
     [],
   );

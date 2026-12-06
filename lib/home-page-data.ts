@@ -880,3 +880,15 @@ export async function loadHomePageData(): Promise<HomePageData> {
     };
   }
 }
+
+// The pixel podium uses rank artwork and public display names only.
+export async function loadPodiumNames(period: PeriodKey) {
+  const [boss, companion] = await Promise.all([
+    buildBossRanking(period, []),
+    buildCompanionRanking(period, []),
+  ]);
+  return {
+    boss: boss.slice(0, 3).map(({ name }) => name),
+    companion: companion.slice(0, 3).map(({ name }) => name),
+  };
+}

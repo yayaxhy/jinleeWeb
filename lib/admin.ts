@@ -1,8 +1,10 @@
+const CUSTOMER_SERVICE_DISCORD_ID = '1552030874076315777';
+
 // Access is intentionally disabled until replacement Discord IDs are approved.
 const ADMIN_DISCORD_IDS: readonly string[] = [
   '525770714574225408',
   '1008032640445710447',
-  '1552030874076315777',
+  CUSTOMER_SERVICE_DISCORD_ID,
   '308164614846414851',
   '734159747367829636',
   '1030152342919716904',
@@ -106,7 +108,7 @@ export const canManageOrderChannelBindings = (discordId?: string | null) =>
   isAdminDiscordId(discordId);
 
 export const canViewRevenue = (discordId?: string | null) =>
-  isAdminDiscordId(discordId);
+  isAdminDiscordId(discordId) && discordId !== CUSTOMER_SERVICE_DISCORD_ID;
 
 export const canViewStripePricing = (discordId?: string | null) =>
   !!discordId && STRIPE_PRICING_AND_TRAFFIC_DISCORD_IDS.includes(discordId);

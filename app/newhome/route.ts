@@ -1,11 +1,11 @@
 import { renderHtmlDocument } from '@/lib/render-html-document';
-import { newhomeDocument } from './_source/document';
+import { pixelPage } from './_source/pixel-page';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function GET() {
-  const html = renderHtmlDocument(newhomeDocument);
+  const html = renderHtmlDocument(pixelPage);
 
   return new Response(html, {
     headers: {

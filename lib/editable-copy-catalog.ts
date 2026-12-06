@@ -14419,15 +14419,13 @@ const SITE_COPY_PART_7: readonly EditableCopyEntry[] = [
   {
     "key": "site.components.profile.pointshopclient.30ee99e976d8",
     "group": "网站 · 个人中心与资产",
-    "label": "请求已处理。消耗 {value1} 积分。",
-    "defaultText": "请求已处理。消耗 {value1} 积分。",
+    "label": "该笔兑换已完成，请勿重复兑换。",
+    "defaultText": "该笔兑换已完成，请勿重复兑换。",
     "variables": [
       "value1"
     ],
     "maxLength": 300,
-    "requiredVariables": [
-      "value1"
-    ],
+    "requiredVariables": [],
     "source": "components/profile/PointShopClient.tsx:184"
   },
   {
@@ -14682,8 +14680,8 @@ const SITE_COPY_PART_7: readonly EditableCopyEntry[] = [
   {
     "key": "site.components.profile.pointshopclient.c4faadbc5dde",
     "group": "网站 · 个人中心与资产",
-    "label": "兑换成功。消耗 {value1} 积分，余额 {value2} -> {value3}。",
-    "defaultText": "兑换成功。消耗 {value1} 积分，余额 {value2} -> {value3}。",
+    "label": "兑换成功，已扣除 {value1} 积分，剩余 {value3} 积分。",
+    "defaultText": "兑换成功，已扣除 {value1} 积分，剩余 {value3} 积分。",
     "variables": [
       "value1",
       "value2",
@@ -14692,7 +14690,6 @@ const SITE_COPY_PART_7: readonly EditableCopyEntry[] = [
     "maxLength": 300,
     "requiredVariables": [
       "value1",
-      "value2",
       "value3"
     ],
     "source": "components/profile/PointShopClient.tsx:173"
