@@ -5,11 +5,11 @@ import { SiteText, useSiteCopy } from "@/components/SiteCopyProvider";
 /* eslint-disable @next/next/no-img-element -- Local file previews use temporary blob URLs. */
 import Image from 'next/image';
 import Link from 'next/link';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpTrayIcon, CheckIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { DISCORD_INVITE_URL, SITE_LOGO } from '@/lib/site';
 import styles from './application.module.css';
-import { ASSESSMENT_LABELS, MAX_JOIN_GAMES, validateJoinApplication, type Assessment, type JoinErrors, type JoinImage } from '@/lib/join-application';
+import { ASSESSMENT_LABELS, JOIN_IMAGE_IDS, MAX_JOIN_GAMES, validateJoinApplication, type Assessment, type JoinErrors, type JoinImage } from '@/lib/join-application';
 import { prepareJoinImage } from '@/lib/join-image';
 
 const ValidationContext = createContext<JoinErrors>({});
@@ -28,7 +28,7 @@ function useAttachments() {
     const ownedUrls = urls.current;
     return () => { ownedUrls.forEach((url) => URL.revokeObjectURL(url)); };
   }, []);
-  function add(files: FileList | null) {
+  function add(files: FileList | File[] | null) {
     if (!files) return;
     const incoming = Array.from(files);
     if (incoming.length > MAX_IMAGES) {
@@ -127,6 +127,7 @@ export function ApplicationForm({ discordId }: { discordId: string | null }) {
   const passedRecords = useAttachments();
   const photos = useAttachments();
   const [previewOpen, setPreviewOpen] = useState(false);
+  const formFields = useRef<HTMLFieldSetElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const errorSummary = useRef<HTMLDivElement>(null);
   const [errors, setErrors] = useState<JoinErrors>({});
@@ -138,6 +139,31 @@ export function ApplicationForm({ discordId }: { discordId: string | null }) {
   const [uncertainId, setUncertainId] = useState('');
   const [receipt, setReceipt] = useState<{ applicationId: string; submittedAt: string } | null>(null);
   const hasMasterDetails = assessment !== 'unassessed' && tier.includes('大神');
+
+  const pasteImage = useEffectEvent((event: ClipboardEvent) => {
+    const form = formFields.current;
+    const data = event.clipboardData;
+    if (!form || form.disabled || previewOpen || event.defaultPrevented || !data) return;
+
+    // Hover lets users target a field without opening the native file picker.
+    const target = form.querySelector<HTMLInputElement>('label:hover > input[type="file"]')
+      ?? form.querySelector<HTMLInputElement>('input[type="file"]:focus');
+    if (!target) return;
+    const uploads = { photo: photos, rank: rankImages, transfer: records, passed: passedRecords };
+    const kind = (Object.keys(JOIN_IMAGE_IDS) as JoinImage['kind'][]).find(key => JOIN_IMAGE_IDS[key] === target.id);
+    if (!kind) return;
+
+    const files = data.files.length ? Array.from(data.files) : Array.from(data.items)
+      .map(item => item.getAsFile()).filter((file): file is File => file !== null);
+    if (!files.some(file => file.type.startsWith('image/'))) return;
+    event.preventDefault();
+    uploads[kind].add(files);
+  });
+
+  useEffect(() => {
+    document.addEventListener('paste', pasteImage);
+    return () => document.removeEventListener('paste', pasteImage);
+  }, []);
 
   useEffect(() => {
     if (!previewOpen) return;
@@ -256,7 +282,7 @@ export function ApplicationForm({ discordId }: { discordId: string | null }) {
       {receipt && <div id="application-result" className={styles.notice} role="status" tabIndex={-1}><div><strong><SiteText copyKey="site.app.join.applicationform.30050a039799" /></strong><p><SiteText copyKey="site.app.join.applicationform.c73521adcfed" /></p></div><Link href="/" className={styles.primaryButton}><SiteText copyKey="site.app.join.applicationform.2f0018b92363" /><ArrowLeftIcon /></Link></div>}
       <form className={styles.form} noValidate onSubmit={(event) => { event.preventDefault(); openPreview(); }}>
         {Object.keys(errors).length > 0 && <div className={styles.validationSummary} ref={errorSummary} tabIndex={-1} role="alert"><strong><SiteText copyKey="site.app.join.applicationform.c0bcc3117a57" /></strong><ul>{Object.entries(errors).map(([id, message]) => <li key={id}><a href={`#${id}`} onClick={(event) => { event.preventDefault(); document.getElementById(id)?.focus(); document.getElementById(id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }}><SiteText namespace="site.app.join.applicationform" value={message} /></a></li>)}</ul></div>}
-        <fieldset className={styles.applicationFields} disabled={!discordId || Boolean(busy) || Boolean(receipt)}>
+        <fieldset ref={formFields} className={styles.applicationFields} disabled={!discordId || Boolean(busy) || Boolean(receipt)}>
         <Section index={0}>
           <div className={styles.twoColumns}>
             <Field label={siteCopy("site.app.join.applicationform.de14c2aa9b39")} htmlFor="discord" hint={discordId ? siteCopy("site.app.join.applicationform.fc60380116c8") : siteCopy("site.app.join.applicationform.8e37e3fe8f51")}><input {...input('discord')} placeholder={siteCopy("site.app.join.applicationform.82cffa7461ee")} readOnly inputMode="numeric" maxLength={20} /></Field>
