@@ -19,8 +19,8 @@ export default async function AdminReferralsPage() {
     (!isAdminDiscordId(session.discordId) && !isHowardDiscordId(session.discordId));
 
   return (
-    <section className="min-h-screen bg-[#020204] text-white px-6 py-12">
-      <div className="mx-auto flex max-w-6xl flex-col gap-8">
+    <section className="min-w-0">
+      <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1">
             <p className="text-xs uppercase tracking-[0.6em] text-white/60">ADMIN</p>

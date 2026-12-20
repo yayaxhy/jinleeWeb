@@ -7,7 +7,7 @@ import { useKnowledgeSources } from './useKnowledgeSources';
 
 const button =
   'inline-flex min-h-11 items-center justify-center rounded-full border border-white/20 px-4 py-2 text-sm hover:bg-white/10 focus-visible:outline-cyan-200 disabled:opacity-45';
-const section = 'mt-10 max-w-3xl space-y-5 border-t border-white/15 pt-8 text-white';
+const section = 'admin-panel mt-6 max-w-3xl space-y-5';
 const field =
   'w-full rounded-xl border border-white/20 bg-slate-950 px-3 py-2 text-white focus-visible:outline-cyan-200';
 const statusText: Record<SourceJobStatus, string> = {

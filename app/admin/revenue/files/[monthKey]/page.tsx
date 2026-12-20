@@ -106,7 +106,7 @@ export default async function MonthlyRevenueFilePage({ params }: PageProps) {
         <ConfirmMonthlyReportButton monthKey={preview.monthKey} />
       ) : null}
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="admin-metrics grid gap-4 md:grid-cols-3">
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5"><p className="text-sm text-white/60">收入合计</p><p className="mt-2 text-2xl font-semibold">{formatMoney(preview.incomeTotal)}</p></div>
         <div className="rounded-3xl border border-amber-200/20 bg-amber-100/5 p-5"><p className="text-sm text-white/60">支出合计</p><p className="mt-2 text-2xl font-semibold">{formatMoney(preview.expenseTotal)}</p></div>
         <div className="rounded-3xl border border-emerald-200/20 bg-emerald-100/5 p-5"><p className="text-sm text-white/60">净利润</p><p className="mt-2 text-2xl font-semibold">{formatMoney(preview.netProfit)}</p></div>

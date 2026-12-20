@@ -258,7 +258,7 @@ export default async function AdminTrafficPage(props: PageProps) {
         </Link>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="admin-metrics grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {[
           { title: '今日（北京时间）', ...todayStats },
           { title: '最近 7 天', ...sevenDayStats },
@@ -266,7 +266,7 @@ export default async function AdminTrafficPage(props: PageProps) {
           { title: '最近 30 天', ...thirtyDayStats },
         ].map((card) => (
           <div key={card.title} className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-2">
-            <p className="text-sm text-white/70">{card.title}</p>
+            <p className="text-xs text-white/70 sm:text-sm">{card.title}</p>
             <p className="text-2xl font-semibold">PV {numberFormatter.format(card.pv)}</p>
             <p className="text-sm text-white/70">UV {numberFormatter.format(card.uv)}</p>
             <p className="text-xs text-white/50">登录用户 UV {numberFormatter.format(card.loginUv)}</p>

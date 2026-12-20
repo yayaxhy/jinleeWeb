@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" fill-rule="nonzero" stroke-linecap="round" stroke-linejoin="round"><defs>
+<linearGradient id="pink" x1="0.25" y1="0" x2="0.6" y2="1">
+<stop stop-color="#ffafbd"/><stop offset=".65" stop-color="#ff9cb2"/><stop offset="1" stop-color="#f285a4"/>
+</linearGradient>
+<linearGradient id="plum" x1=".2" y1=".1" x2=".7" y2=".95">
+<stop stop-color="#742e42"/><stop offset="1" stop-color="#8c4153"/>
+</linearGradient>
+<path id="tail" d="M177 134 C253 121 257 67 211 50 Q167 33 138 65 Q143 30 186 17 L176 13 C233 -6 297 19 307 68 Q321 142 225 157 L183 155 Z" />
+<clipPath id="stripes"><use href="#tail"/></clipPath>
+<path id="face" d="M3 83 Q11 85 20 81 Q23 67 34 54 C14 10 56 -13 80 17 Q99 12 119 17 C144 -12 184 8 166 54 Q177 66 180 81 Q189 84 197 83 C187 113 149 132 100 132 Q28 132 3 83Z"/>
+<clipPath id="mask"><use href="#face"/></clipPath>
+<g id="paw">
+<path d="M0 15 C1 4 11 -4 23 -3 Q41 -3 43 13 Q44 20 33 20 L10 20 Q0 21 0 15Z" fill="url(#plum)" stroke="#592a2b" stroke-width="3.5"/>
+<path d="M12 19Q11 13 15 9M26 19Q24 13 28 9" fill="none" stroke="#592a2b" stroke-width="2.6"/>
+</g>
+</defs><use href="#tail" fill="url(#pink)"/>
+<g clip-path="url(#stripes)" fill="url(#plum)">
+<path d="M210 -2 Q247 27 201 58 L230 69 Q274 47 253 -3Z"/>
+<path d="M307 33 Q302 69 237 89 L227 112 Q284 112 318 79 L322 40Z"/>
+</g>
+<use href="#tail" fill="none" stroke="#592a2b" stroke-width="3.8"/>
+<path d="M90 136 C118 91 162 71 202 78 Q236 84 247 123 Q252 144 266 147 Q285 158 270 163 L147 164Z" fill="url(#pink)" stroke="#592a2b" stroke-width="3.6"/>
+<path d="M242 163 Q243 143 260 145 C277 147 287 162 276 163Z" fill="url(#plum)" stroke="#592a2b" stroke-width="3.6"/>
+<path d="M253 163Q252 157 249 155M266 163Q265 157 262 155" fill="none" stroke="#592a2b" stroke-width="2.5"/><g transform="translate(8 32) rotate(-2 100 72)"><use href="#face" fill="url(#pink)"/>
+<path fill="#76313f" d="M42 43 C31 17 54 6 68 24 Q52 31 42 43Z M158 43 C170 16 145 7 132 24 Q148 31 158 43Z"/>
+<g clip-path="url(#mask)">
+<path d="M18 96 Q100 72 182 96V139 H18Z" fill="#fff5df"/>
+<path d="M9 87 C28 87 35 59 61 46 Q100 26 139 46 C166 59 171 87 191 87 C179 110 150 121 115 116 C108 114 105 108 100 108 C95 108 92 114 85 116 Q30 123 9 87Z" fill="url(#plum)"/>
+</g>
+<g fill="#fff5df" stroke="#4a2326" stroke-width="2.1">
+<ellipse cx="69.5" cy="80.5" rx="28.9" ry="32.8" transform="rotate(-20 69.5 80.5)"/>
+<ellipse cx="130.5" cy="80.5" rx="28.9" ry="32.8" transform="rotate(20 130.5 80.5)"/></g>
+<g fill="#341e1a">
+<ellipse cx="73" cy="99" rx="12" ry="13.3"/><ellipse cx="123" cy="98" rx="12.5" ry="13.3"/>
+<path d="M94 113 Q100 110 106 113 Q105 116 100 120 Q95 116 94 113Z"/></g>
+<use href="#face" fill="none" stroke="#592a2b" stroke-width="3.4"/></g>
+<path d="M194 123Q221 129 211 158Q206 166 175 165" fill="url(#pink)" stroke="#592a2b" stroke-width="3.5"/>
+<use href="#paw" transform="translate(20 153)"/><use href="#paw" transform="translate(154 153)"/></svg>

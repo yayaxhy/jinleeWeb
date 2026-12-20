@@ -135,7 +135,7 @@ export function StripePricingCalculator() {
       </div>
 
       {snapshot ? (
-        <div className="grid gap-3 text-sm text-white/70 sm:grid-cols-3">
+        <div className="admin-metrics grid gap-3 text-sm sm:grid-cols-3">
           <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3">
             <p className="text-xs text-white/45">汇率基准</p>
             <p className="mt-1 text-white">1 CNY</p>

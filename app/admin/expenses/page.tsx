@@ -172,8 +172,8 @@ export default async function AdminExpensesPage(props: PageProps) {
   const exportUrl = queryBase.toString() ? `/api/admin/expenses/export?${queryBase.toString()}` : '/api/admin/expenses/export';
 
   return (
-    <section className="min-h-screen bg-[#020204] px-6 py-12 text-white">
-      <div className="mx-auto flex max-w-7xl flex-col gap-8">
+    <section className="min-w-0">
+      <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <p className="text-xs uppercase tracking-[0.6em] text-white/60">ADMIN</p>

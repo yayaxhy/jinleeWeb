@@ -313,7 +313,7 @@ export function PeiwanForm({ mode, initialValues, readOnly = false, allowRoleSyn
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-8">
+    <form onSubmit={handleSubmit} className="admin-panel space-y-6">
       {isReadOnly ? (
         <p className="text-sm text-rose-300">当前账号为只读权限，无法保存或修改陪玩信息。</p>
       ) : null}

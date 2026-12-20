@@ -147,8 +147,8 @@ export default async function RefundableGiftsPage(props: PageProps) {
     : '/api/admin/refundable-gifts/export';
 
   return (
-    <section className="min-h-screen bg-[#020204] text-white px-6 py-12">
-      <div className="mx-auto flex max-w-[1400px] flex-col gap-10">
+    <section className="min-w-0">
+      <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <p className="text-xs uppercase tracking-[0.6em] text-white/60">ADMIN</p>
@@ -165,7 +165,7 @@ export default async function RefundableGiftsPage(props: PageProps) {
           </Link>
         </div>
 
-        <div className="rounded-3xl border border-white/10 bg-white/5 p-8 space-y-5">
+        <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-white/50">
               第 {currentPage} / {totalPages} 页 · 共 {totalCount} 条
@@ -215,7 +215,7 @@ export default async function RefundableGiftsPage(props: PageProps) {
             </div>
           </form>
 
-          <div className="rounded-2xl border border-white/10">
+          <div className="overflow-x-auto rounded-2xl border border-white/10">
             <table className="w-full table-auto text-sm text-white">
               <thead className="bg-white/5 text-[11px] uppercase tracking-[0.4em] text-white/50">
                 <tr>

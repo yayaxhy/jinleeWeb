@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 218 134" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(34 40) rotate(0) scale(0.85)">
+<path d="M0-10Q1-1 8 0Q1 1 0 10Q-1 1-8 0Q-1-1 0-10Z" fill="#ffa42d"/>
+</g>
+<g transform="translate(164 22) rotate(0) scale(1.1)">
+<path d="M0-10Q1-1 8 0Q1 1 0 10Q-1 1-8 0Q-1-1 0-10Z" fill="#ff6c9e"/>
+</g>
+<g transform="translate(62 15) rotate(0) scale(0.55)">
+<path d="M0-10Q1-1 8 0Q1 1 0 10Q-1 1-8 0Q-1-1 0-10Z" fill="#52ccff"/>
+</g>
+<g transform="translate(0 0) rotate(0) scale(1)">
+<path d="M43 93A66 66 0 0 1 175 93" fill="none" stroke="#ff6d90" stroke-width="9.5"/>
+<path d="M52 93A57 57 0 0 1 166 93" fill="none" stroke="#ff9648" stroke-width="9.5"/>
+<path d="M61 93A48 48 0 0 1 157 93" fill="none" stroke="#ffdb39" stroke-width="9.5"/>
+<path d="M70 93A39 39 0 0 1 148 93" fill="none" stroke="#3ae0b8" stroke-width="9.5"/>
+<path d="M79 93A30 30 0 0 1 139 93" fill="none" stroke="#3bbaff" stroke-width="9.5"/>
+</g>
+<g transform="translate(43 86) rotate(0) scale(0.99)">
+<path d="M-32 12C-43 12-42-6-30-6C-27-17-16-19-9-15C1-34 25-22 24-5C42-10 44 12 31 12Z" fill="#cbebff" stroke="none" stroke-width="1"/>
+<path d="M-32 9C-43 9-42-7-30-7C-27-18-16-20-9-16C1-35 25-23 24-6C42-10 44 9 31 9Z" fill="#fff" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(173 88) rotate(0) scale(0.99)">
+<path d="M-32 12C-43 12-42-6-30-6C-27-17-16-19-9-15C1-34 25-22 24-5C42-10 44 12 31 12Z" fill="#cbebff" stroke="none" stroke-width="1"/>
+<path d="M-32 9C-43 9-42-7-30-7C-27-18-16-20-9-16C1-35 25-23 24-6C42-10 44 9 31 9Z" fill="#fff" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(43 83) rotate(0) scale(0.55)">
+<ellipse cx="-13" cy="4" rx="4" ry="2.4" fill="#ff8166"/>
+<ellipse cx="13" cy="4" rx="4" ry="2.4" fill="#ff8166"/>
+<ellipse cx="-9" cy="0" rx="1.85" ry="2.6" fill="#5b3024"/>
+<ellipse cx="9" cy="0" rx="1.85" ry="2.6" fill="#5b3024"/>
+<path d="M-4 3 Q0 10 4 3" fill="none" stroke="#5b3024" stroke-width="2.25"/>
+</g>
+<g transform="translate(173 85) rotate(0) scale(0.55)">
+<ellipse cx="-13" cy="4" rx="4" ry="2.4" fill="#ff8166"/>
+<ellipse cx="13" cy="4" rx="4" ry="2.4" fill="#ff8166"/>
+<ellipse cx="-9" cy="0" rx="1.85" ry="2.6" fill="#5b3024"/>
+<ellipse cx="9" cy="0" rx="1.85" ry="2.6" fill="#5b3024"/>
+<path d="M-4 3 Q0 10 4 3" fill="none" stroke="#5b3024" stroke-width="2.25"/>
+</g>
+<path d="M0 104Q42 82 115 115Q190 81 218 93V134H0Z" fill="#68e6c4" stroke="none" stroke-width="1"/>
+<path d="M0 94Q67 87 106 116Q195 107 218 117V134H0Z" fill="#a6eb71" stroke="none" stroke-width="1"/>
+<g transform="translate(42 111) rotate(5) scale(0.63)">
+<g transform="translate(0 0) rotate(0) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(60) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(120) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(180) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(240) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(300) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<circle cx="0" cy="0" r="5" fill="#ffb213" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(73 119) rotate(5) scale(0.45)">
+<g transform="translate(0 0) rotate(0) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(60) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(120) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(180) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(240) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(300) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<circle cx="0" cy="0" r="5" fill="#ff6798" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(177 114) rotate(5) scale(0.55)">
+<g transform="translate(0 0) rotate(0) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(60) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(120) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(180) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(240) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(300) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<circle cx="0" cy="0" r="5" fill="#ff6798" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(198 105) rotate(5) scale(0.4)">
+<g transform="translate(0 0) rotate(0) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(60) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(120) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(180) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(240) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<g transform="translate(0 0) rotate(300) scale(1)">
+<ellipse cy="-6" rx="4.2" ry="6.3" fill="#fff" stroke="none"/>
+</g>
+<circle cx="0" cy="0" r="5" fill="#ffb213" stroke="none" stroke-width="1"/>
+</g>
+</svg>

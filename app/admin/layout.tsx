@@ -1,17 +1,31 @@
 import type { ReactNode } from 'react';
-import './admin.css';
+import type { Viewport } from 'next';
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { isBackofficeDiscordId } from '@/lib/admin';
+import { canViewAdminHome, isBackofficeDiscordId } from '@/lib/admin';
+import { adminMenu } from '@/lib/admin/navigation';
+import { hasSettlementAccount } from '@/lib/admin/settlement-access';
 import { prisma } from '@/lib/prisma';
-import { getSettlementOperableOwnerIds } from '@/lib/settlement-reconciliation';
+import { getSettlementOperableOwnerIds, isSettlementFinance } from '@/lib/settlement-reconciliation';
 import { getServerSession } from '@/lib/session';
+import { AdminFrame } from './_components/AdminFrame';
+import { ADMIN_THEME_COOKIE } from './_components/AdminTheme';
+import './admin.css';
+import './workspace.css';
+import './dashboard.css';
+import './metrics.css';
+import './sections.css';
 
 export const metadata = {
   title: '点了么管理后台',
-  robots: {
-    index: false,
-    follow: false,
-  },
+  robots: { index: false, follow: false },
+};
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 5,
+  userScalable: true,
 };
 
 export const dynamic = 'force-dynamic';
@@ -19,27 +33,32 @@ export const revalidate = 0;
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const session = await getServerSession();
-  const isExistingBackofficeUser = isBackofficeDiscordId(session?.discordId);
-  const isSettlementAccountOwner = !isExistingBackofficeUser && session?.discordId
-    ? await prisma.settlementAccount.count({ where: { ownerDiscordId: session.discordId, active: true } }).then((count) => count > 0)
-    : false;
-  const hasSettlementOperableOwner = getSettlementOperableOwnerIds(session?.discordId).length > 0;
-  if (!session?.discordId || (!isExistingBackofficeUser && !isSettlementAccountOwner && !hasSettlementOperableOwner)) {
-    redirect('/');
-  }
+  if (!session?.discordId) redirect('/');
+  const { discordId } = session;
+  const backoffice = isBackofficeDiscordId(discordId);
+  const delegated = getSettlementOperableOwnerIds(discordId).length > 0;
+  const activeOwner =
+    !backoffice &&
+    !delegated &&
+    (await prisma.settlementAccount.count({
+      where: { ownerDiscordId: discordId, active: true },
+    })) > 0;
+  if (!backoffice && !activeOwner && !delegated) redirect('/');
+  const settlement =
+    activeOwner ||
+    delegated ||
+    isSettlementFinance(discordId) ||
+    (await hasSettlementAccount(discordId).catch(() => false));
 
+  const theme = (await cookies()).get(ADMIN_THEME_COOKIE)?.value;
   return (
-    <section className="min-h-screen bg-[#020204] text-white">
-      <div className="admin-shell mx-auto flex max-w-[1400px] flex-col gap-10 px-6 py-12">
-        <header className="space-y-2">
-          <p className="text-xs uppercase tracking-[0.6em] text-white/60">ADMIN</p>
-          <h1 className="text-3xl font-semibold">点了么娱乐公会管理后台</h1>
-          <p className="text-sm text-white/60">仅允许预设 Discord ID 登录</p>
-        </header>
-        <div className="rounded-[32px] border border-white/10 bg-white/5 p-8 backdrop-blur">
-          {children}
-        </div>
-      </div>
-    </section>
+    <AdminFrame
+      groups={adminMenu(discordId, settlement)}
+      home={canViewAdminHome(discordId)}
+      name={discordId === '525770714574225408' ? '鸭鸭' : session.username}
+      initialTheme={theme === 'park' ? 'park' : 'rainbow'}
+    >
+      {children}
+    </AdminFrame>
   );
 }

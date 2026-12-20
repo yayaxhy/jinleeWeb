@@ -54,14 +54,15 @@ export function ReceiptPreview({
             <div
               role="presentation"
               onClick={() => setOpen(false)}
-              className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm"
+              className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
             >
               <div
                 role="dialog"
+                data-admin-receipt=""
                 aria-modal="true"
                 aria-label="转账截图预览"
                 onClick={(event) => event.stopPropagation()}
-                className="relative z-[201] max-h-[90vh] max-w-[90vw] rounded-2xl border border-white/20 bg-[#0a0a0f] p-3 shadow-2xl"
+                className="relative z-[201] max-h-[90vh] max-w-[90vw] rounded-2xl border border-white/80 bg-white p-2 shadow-2xl"
               >
                 <button
                   type="button"

@@ -178,7 +178,7 @@ export function KnowledgeArticleManager({ listRevision = 0 }: { listRevision?: n
   }
   const current = editor?.detail;
   return (
-    <section className="mt-10 max-w-3xl space-y-4 border-t border-white/15 pt-8 text-white" aria-busy={busy}>
+    <section className="admin-panel mt-6 max-w-3xl space-y-4" aria-busy={busy}>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h2 tabIndex={-1} ref={panel} className="text-2xl font-semibold">
           百科资料

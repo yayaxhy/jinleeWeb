@@ -1,0 +1,342 @@
+/* Secondary pages share the workspace palette. Keep these rules inside the
+   admin content area because some of the same forms also run in /kefu. */
+.admin-section {
+  --ink: #172c4a;
+  --body: #2c4666;
+  --muted: #4b607b;
+  --paper: #fff;
+  --tint: #f1f8ff;
+  --line: #deebf4;
+  --field: #c4d8ea;
+  --control: #f6fbff;
+  --table-head: #e3f5ff;
+  --table-heading: #305674;
+  --action: #1158c6;
+  --action-hover: #0c46a2;
+  --on-action: #fff;
+  --selection: #d9eeff;
+  --focus: #1774d8;
+  --warning: #854408;
+  --warning-bg: #fff3ce;
+  --error: #9f1b40;
+  --error-bg: #ffebf1;
+  --success: #00634e;
+  --success-bg: #d8fbef;
+  --metric-blue: linear-gradient(122deg, #1054ca, #146bce);
+  --metric-mint: linear-gradient(115deg, #defff5, #a9fadd);
+  --metric-gold: linear-gradient(115deg, #fff9cc, #ffe389);
+  --metric-pink: linear-gradient(115deg, #ffe5ec, #ffbcd2);
+  --panel-shadow: 0 5px 14px #4263840a, 0 2px 0 #2b60960b;
+  --panel-pad: clamp(16px, 1.8vw, 24px);
+  --panel-radius: 22px;
+  min-width: 0;
+  color-scheme: light;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  accent-color: var(--action);
+  scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent;
+}
+
+.admin-frame[data-admin-theme="park"] .admin-section {
+  color-scheme: dark;
+  --ink: #f3f7ff;
+  --body: #d7e6ff;
+  --muted: #b5c9e6;
+  --paper: #1c2d4d;
+  --tint: #243859;
+  --line: #394e71;
+  --field: #49638c;
+  --control: #162744;
+  --table-head: #293f67;
+  --table-heading: #bdddff;
+  --action: #91eaff;
+  --action-hover: #c3f7ff;
+  --on-action: #102953;
+  --selection: #26446b;
+  --focus: #68c5fb;
+  --warning: #ffdc8f;
+  --warning-bg: #533c2d;
+  --error: #ffbed1;
+  --error-bg: #532c49;
+  --success: #87f4d7;
+  --success-bg: #154445;
+  --metric-blue: linear-gradient(145deg, #215ec8, #1167a9);
+  --metric-mint: #145151;
+  --metric-gold: #633f24;
+  --metric-pink: #66344c;
+  --panel-shadow: 0 6px 18px #0617331f;
+}
+
+/* The same status colors are used by tables, badges and inline feedback. */
+.admin-section :where(.text-white, [class*="text-white/9"]) { color: var(--ink); }
+.admin-section :where([class*="text-white/7"], [class*="text-white/8"]) { color: var(--body); }
+.admin-section :where([class~="text-white/25"], [class*="text-white/4"], [class*="text-white/5"], [class*="text-white/6"], .text-gray-300, .text-gray-400, .text-gray-500) { color: var(--muted); }
+.admin-section :where([class*="text-amber-"], [class~="text-[#f1b73d]"]) { color: var(--warning); }
+.admin-section :where([class*="text-rose-"], [class*="text-red-"]) { color: var(--error); }
+.admin-section :where([class*="text-emerald-"]) { color: var(--success); }
+.admin-section :where([class*="text-cyan-"], [class*="text-violet-"], [class*="text-[#ddd6fe]"], [class*="text-[#c4b5fd]"]) { color: var(--action); }
+.admin-section :where([class*="tracking-["]) { letter-spacing: .015em; }
+.admin-section :where(p[class*="tracking-["]:has(+ h1, + h2), .cash-reconciliation-page header p:first-child) {
+  color: var(--action);
+  font-size: .6875rem;
+  font-weight: 650;
+  letter-spacing: .16em;
+}
+.admin-section :where(h1, h2.text-2xl) {
+  font-size: clamp(1.35rem, 2vw, 1.65rem);
+  font-weight: 660;
+  letter-spacing: -.02em;
+  line-height: 1.36;
+}
+.admin-section :where(h2.text-xl, h3.text-xl, h3.text-lg) { font-size: 1.125rem; }
+.admin-section :where([class~="text-[11px]"]) { font-size: .75rem; }
+.admin-section :where(.grid, .flex) > :where(:not([class*="min-w-"])) { min-width: 0; }
+.admin-section :where([class*="border-white/"]) { border-color: var(--line); }
+.admin-section :where(.border-dashed, [class~="border-white/20"], [class~="border-white/30"]) { border-color: var(--field); }
+.admin-section :where([class*="divide-white/"]) > :not(:last-child) { border-color: var(--line); }
+
+.admin-section :where([class~="bg-white/5"], [class*="bg-white/[0.0"], [class~="bg-[#101018]"], [class~="bg-[#302744]"]) {
+  background-color: var(--paper);
+}
+.admin-section :where([class~="bg-white/10"], [class~="bg-black/10"], [class~="bg-black/15"], [class~="bg-black/20"], [class~="bg-black/30"]) {
+  background-color: var(--tint);
+}
+.admin-section :where(.admin-panel, .admin-inbox, .rounded-3xl.border, .rounded-2xl.border) {
+  border-radius: var(--panel-radius);
+  box-shadow: var(--panel-shadow);
+}
+.admin-section :where(.admin-panel, .admin-inbox, [class*="border-white/"].rounded-2xl, [class*="border-white/"].rounded-3xl) {
+  background-color: var(--paper);
+  border-color: color-mix(in srgb, var(--paper) 80%, var(--field));
+}
+.admin-section .admin-panel { padding: var(--panel-pad); }
+.admin-section :where(#tags, #cards, #delete) > div { height: 100%; }
+.admin-section :where(.rounded-3xl, .rounded-2xl, .admin-panel) :where(.rounded-3xl.border, .rounded-2xl.border) {
+  border-radius: 15px;
+  box-shadow: none;
+}
+.admin-section :where(.rounded-3xl, .rounded-2xl, .admin-panel) :where([class*="border-white/"].rounded-3xl, [class*="border-white/"].rounded-2xl) {
+  border-color: var(--line);
+  background-color: var(--tint);
+}
+.admin-section :where(.rounded-3xl.border, .rounded-2xl.border):where(.p-5, .p-6, .p-8) { padding: var(--panel-pad); }
+.admin-section :where(.sticky.backdrop-blur) {
+  background: color-mix(in srgb, var(--paper) 95%, transparent);
+  box-shadow: 0 5px 24px rgb(36 56 94 / 12%);
+  border-color: var(--line);
+}
+.admin-section :where([class~="bg-[#7356c6]/10"], [class~="bg-[#7356c6]/15"], [class~="bg-sky-100/5"], [class~="bg-cyan-300/5"]) { background-color: var(--tint); }
+.admin-section :where([class~="bg-amber-300/10"], [class~="bg-amber-300/5"], [class~="bg-amber-100/5"], [class~="bg-amber-300/20"], [class~="bg-amber-300/15"]) { background-color: var(--warning-bg); }
+.admin-section :where([class~="bg-emerald-300/10"], [class~="bg-emerald-100/5"], [class~="bg-emerald-400/20"]) { background-color: var(--success-bg); }
+.admin-section :where([class~="bg-rose-300/10"], [class~="bg-rose-300/5"], [class~="bg-red-400/5"], [class~="bg-rose-400/20"]) { background-color: var(--error-bg); }
+
+/* Controls: preserve semantic states, label widths and hidden file inputs. */
+.admin-section :where(button:enabled, summary, input:is([type="checkbox"], [type="radio"])) { cursor: pointer; }
+.admin-section :where(button:disabled, input:disabled, select:disabled, textarea:disabled) { cursor: not-allowed; }
+.admin-section [data-gift-name] button.touch-none:enabled { cursor: grab; }
+.admin-section [data-gift-name] button.touch-none:active { cursor: grabbing; }
+.admin-frame .admin-section :where(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.admin-section :where(label.text-xs, label > span.text-xs, .text-xs > label) { font-size: .8125rem; font-weight: 500; }
+.admin-section :where(input, select, textarea) { min-width: 0; max-width: 100%; }
+.admin-section :where(input[type="checkbox"], input[type="radio"]) { accent-color: var(--action); flex-shrink: 0; }
+.admin-section :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select) { min-height: 40px; }
+.admin-section :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select, textarea:not([data-copy-key])) {
+  border: 1px solid var(--field);
+  border-radius: 11px;
+  color: var(--ink);
+  background: var(--control);
+  font-size: .875rem;
+  box-shadow: inset 0 1px 2px rgb(46 69 108 / 3%);
+}
+.admin-section :where(input, select, textarea:not([data-copy-key])):focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 16%, transparent);
+}
+.admin-section :where(input, textarea)::placeholder { color: var(--muted); }
+.admin-section :where(select option) { color: var(--ink); background-color: var(--paper); }
+.admin-section input::file-selector-button {
+  color: var(--action);
+  background: var(--selection);
+  border-radius: 8px;
+  cursor: pointer;
+  padding: .4rem .75rem;
+  margin-right: .625rem;
+}
+.admin-section :where(button, a).rounded-full { border-radius: 12px; }
+.admin-section :where(a, button):where(.rounded-full, .rounded-xl, .rounded-lg) {
+  font-weight: 550;
+  transition: box-shadow .16s, border-color .16s;
+}
+/* Update labels and their surfaces together when the theme changes. */
+.admin-section :where(.transition, .transition-colors) {
+  transition-property: box-shadow, border-color, opacity, transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-section :is(a, button, input, select, textarea, [class*="transition"]) { transition: none; }
+}
+.admin-section :where(a, button):where([class*="border-white/"]) {
+  background-color: var(--paper);
+  color: var(--body);
+  border-color: var(--field);
+}
+.admin-section a[aria-disabled="true"] { color: var(--muted); background: var(--tint); border-color: var(--line); }
+.admin-section :where(.hover\:bg-white\/10, .hover\:bg-white\/5):where(:enabled, a):hover {
+  color: var(--action);
+  background-color: var(--selection);
+  border-color: var(--focus);
+}
+.admin-section :where([aria-pressed="true"], [aria-selected="true"], [class~="bg-[#7356c6]/25"]) {
+  color: var(--action);
+  background-color: var(--selection);
+  border-color: var(--focus);
+}
+.admin-section :where(a, button):where(
+  [class~="bg-[#5c43a3]"], [class~="bg-[#7356c6]"], .bg-white, [class~="bg-white/15"],
+  [class~="bg-violet-600/50"], .bg-cyan-200, .bg-violet-600
+) {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
+  box-shadow: 0 3px 7px rgb(57 92 219 / 14%);
+  &:not(:disabled):hover { background: var(--action-hover); color: var(--on-action); }
+}
+.admin-section :where(.bg-emerald-500, .bg-emerald-600) { background-color: #0b7e65; color: #fff; }
+.admin-section :where(.bg-red-500, .bg-rose-500, .bg-rose-600, [class~="bg-rose-400/80"]) { background-color: #c92e55; color: #fff; }
+.admin-section :where(button.bg-amber-100, button.bg-amber-300, [class~="bg-[#c99122]"]) { background-color: #ffe3a6; color: #5f3807; }
+.admin-section :where(.bg-emerald-500, .bg-emerald-600, .bg-red-500, .bg-rose-500, .bg-rose-600, .bg-amber-100, .bg-amber-300):enabled:hover {
+  filter: brightness(.94);
+}
+.admin-section :where([role="switch"]) .rounded-full.border { border-color: transparent; background: var(--field); }
+.admin-section :where([role="switch"][aria-checked="true"]) .rounded-full.border { background: var(--action); }
+.admin-section [role="switch"] .bg-slate-950 { background: var(--on-action); }
+.admin-section .animate-spin.border-t-white { border-top-color: var(--action); }
+
+/* Keep long IDs, amounts and row actions legible by scrolling the results,
+   not the surrounding search controls or the entire page. */
+.admin-section :where(.overflow-x-auto, .overflow-auto, .cash-table-scroll) {
+  max-width: 100%;
+  overscroll-behavior-inline: contain;
+}
+.admin-section :where(.overflow-x-auto, .overflow-auto, .cash-table-scroll):has(> table) {
+  border-radius: 15px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.admin-section table:not(.cash-recharge-table) { width: 100%; table-layout: auto; }
+.admin-section table {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+  line-height: 1.55;
+}
+.admin-section table thead,
+.admin-section table thead tr {
+  background: var(--table-head);
+  color: var(--table-heading);
+}
+.admin-section table th {
+  font-size: .8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+.admin-section table :where(td, th) { padding-inline: 14px; }
+.admin-section table tbody tr + tr { border-top: 1px solid var(--line); }
+.admin-section table tbody tr:hover { background-color: var(--tint); }
+.admin-section table :where(td:not([colspan])) { min-width: 5.25rem; }
+.admin-section table :where(td.break-words, td.whitespace-normal) { min-width: 10rem; }
+.admin-section table :where(td:has(input:not([type="hidden"]), select)) { min-width: 12rem; }
+.admin-section table :where(input, select, textarea) { font-size: .8125rem; }
+.admin-section table :where(td .font-mono, td.font-mono) { font-size: .8rem; }
+.admin-section :where(.overflow-x-auto:has(> table) > .flex:first-child) { position: sticky; left: 0; }
+.admin-section :where(.overflow-x-auto:has(> table) > .flex:last-child) { position: sticky; left: 0; padding: 12px; }
+
+/* The SVG axes, tooltips and colored strokes need a dark plotting surface. */
+.admin-section .admin-plot {
+  background: linear-gradient(155deg, #203c6c, #152746);
+  border-radius: 15px;
+}
+.admin-section .admin-plot .group:is(:hover, :active) .opacity-0 { opacity: 1; }
+body:has(> .site-announcement) .admin-section .cash-reconciliation-page nav.sticky { top: calc(2.5rem + 4px); }
+
+/* Explicit financial status takes precedence over the default card order. */
+.admin-section .admin-metrics > div {
+  background: var(--metric-blue);
+  color: #fff;
+  border: 0;
+}
+.admin-section .admin-metrics > div:where(:nth-child(4n+2)),
+.admin-section .admin-metrics > div[class*="bg-emerald-"] { background: var(--metric-mint); color: var(--success); }
+.admin-section .admin-metrics > div:where(:nth-child(4n+3)),
+.admin-section .admin-metrics > div[class*="bg-amber-"] { background: var(--metric-gold); color: var(--warning); }
+.admin-section .admin-metrics > div:where(:nth-child(4n)),
+.admin-section .admin-metrics > div[class*="bg-rose-"] { background: var(--metric-pink); color: var(--error); }
+.admin-section .admin-metrics > div[class~="bg-[#7356c6]/10"] { background: var(--metric-blue); color: #fff; }
+.admin-section .admin-metrics > div > p { color: inherit; }
+.admin-section .admin-metrics > div > .font-semibold { letter-spacing: -.02em; font-size: clamp(1.25rem, 2vw, 1.7rem); }
+.admin-section .admin-revenue > div {
+  --revenue-tint: var(--table-head);
+  background: linear-gradient(150deg, var(--revenue-tint), var(--paper) 65%);
+}
+.admin-section .admin-revenue > div:nth-child(4n+2) { --revenue-tint: var(--success-bg); }
+.admin-section .admin-revenue > div:nth-child(4n+3) { --revenue-tint: var(--warning-bg); }
+.admin-section .admin-revenue > div:nth-child(4n) { --revenue-tint: var(--error-bg); }
+.admin-section .admin-revenue h3 { margin-bottom: 12px; }
+.admin-section .admin-revenue .space-y-1 > p.text-white { font-weight: 600; }
+.admin-section .cash-recharge-table:has(thead th:nth-child(4):last-child) {
+  width: 100%;
+  min-width: 960px;
+}
+.admin-section .cash-recharge-table :is(th, td):nth-child(4):last-child { min-width: 360px; }
+.admin-section .cash-reconciliation-page nav [aria-current="page"] span { color: var(--on-action); }
+.admin-section .cash-reconciliation-page nav a { white-space: nowrap; }
+
+/* The copy editor includes inline text, user-supplied backgrounds and
+   editable button previews. Avoid applying normal form sizing there. */
+.admin-section [data-copy-canvas] {
+  color: var(--body);
+  background-color: var(--control);
+  border-color: var(--field);
+}
+.admin-section [data-copy-canvas]:has([data-copy-image-placement="background"]) > div.relative:has(span) {
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  border-radius: 10px;
+  padding: 10px;
+}
+.admin-section [data-copy-key]:focus { background-color: var(--selection); }
+.admin-section dialog { background: var(--paper); color: var(--ink); }
+.admin-section dialog::backdrop { background: rgb(20 32 62 / 48%); backdrop-filter: blur(4px); }
+
+/* The receipt viewer portals to body instead of the admin content tree. */
+body:has(.admin-frame[data-admin-theme="park"]) [data-admin-receipt] {
+  background: #1c2d4d;
+  border-color: #49638c;
+}
+.admin-section .admin-inbox aside { background: var(--tint); }
+.admin-section .admin-inbox aside button[class~="bg-white/10"] { background: var(--selection); color: var(--action); }
+.admin-section .admin-inbox section .overflow-y-auto { background: var(--control); }
+.admin-section .admin-inbox section .justify-end > div { color: var(--on-action); background: var(--action); border-bottom-right-radius: 5px; }
+.admin-section .admin-inbox section .justify-start > .text-white { background: var(--paper); border-radius: 16px 16px 16px 5px; border: 1px solid var(--line); }
+.admin-section .admin-inbox section .opacity-55 { opacity: .88; }
+.admin-section .admin-inbox section > div.border-t button { flex-shrink: 0; }
+
+@media (max-width: 700px) {
+  .admin-section { --panel-radius: 17px; --panel-pad: 15px; }
+  .admin-section :where(.rounded-3xl, .rounded-2xl, .admin-panel) :where(.rounded-3xl.border, .rounded-2xl.border) { padding: 12px; }
+  .admin-section :where(.gap-8, .gap-6) { gap: 1rem; }
+  .admin-section :where(.space-y-8, .space-y-7, .space-y-6) > :not(:last-child) { margin-block-end: 1rem; }
+  .admin-section :where(button, a):where(.px-6, .px-5, .px-4) { padding-inline: .8rem; }
+  .admin-section :where(button, a):where(.py-2, .py-3) { min-height: 42px; }
+  .admin-section :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select) { min-height: 44px; }
+  .admin-section :where(input, select, textarea:not([data-copy-key])) { font-size: 1rem; }
+  .admin-section .sticky.bottom-3 { position: static; }
+  .admin-section .cash-reconciliation-page nav.sticky { top: 4px; }
+  .admin-section table :where(th, td) { padding-inline: 10px; }
+}
+@media (max-width: 360px) {
+  .admin-section { --panel-pad: 12px; }
+  .admin-section :where(h3.text-lg, h3.text-xl) { font-size: 1rem; }
+}

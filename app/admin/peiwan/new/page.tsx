@@ -1,6 +1,8 @@
 ﻿import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { PeiwanForm } from '@/components/admin/PeiwanForm';
+import { getNextPeiwanId } from '@/lib/peiwan/registerPeiwan';
+import { prisma } from '@/lib/prisma';
 import { getServerSession } from '@/lib/session';
 import { canEditPeiwanInfo, canSyncSinglePeiwanTag, isHowardReadOnlyDiscordId } from '@/lib/admin';
 
@@ -15,6 +17,7 @@ export default async function CreatePeiwanPage() {
   }
   const readOnly = isHowardReadOnlyDiscordId(session.discordId);
   const allowRoleSync = canSyncSinglePeiwanTag(session.discordId);
+  const nextPeiwanId = await getNextPeiwanId(prisma);
 
   return (
     <div className="space-y-6 text-white">
@@ -30,7 +33,12 @@ export default async function CreatePeiwanPage() {
           返回管理首页
         </Link>
       </div>
-      <PeiwanForm mode="create" readOnly={readOnly} allowRoleSync={allowRoleSync} />
+      <PeiwanForm
+        mode="create"
+        initialValues={{ peiwanId: String(nextPeiwanId) }}
+        readOnly={readOnly}
+        allowRoleSync={allowRoleSync}
+      />
     </div>
   );
 }

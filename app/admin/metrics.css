@@ -1,0 +1,356 @@
+.admin-dashboard .metrics {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 1.69fr 1.06fr 1fr .94fr;
+  grid-template-rows: repeat(2, minmax(98px, auto));
+  gap: 16px;
+  --card-padding: 20px;
+  --number-size: 34px;
+}
+
+.admin-dashboard .metrics > a {
+  display: grid;
+  min-width: 0;
+  container-type: inline-size;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(44px, 1fr);
+  padding: var(--card-padding) var(--card-padding) 0;
+  border-radius: var(--rad);
+  border: 1px solid var(--edge-color);
+  box-shadow: var(--shade);
+  overflow: hidden;
+}
+
+.admin-dashboard .metrics :is(.week, .k0, .k1) {
+  grid-row: span 2;
+}
+
+.admin-dashboard .metrics.operational {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(98px, auto);
+}
+
+.admin-dashboard .metrics h3 {
+  grid-area: 1 / 1 / 2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 570;
+  line-height: 1.5;
+}
+
+.admin-dashboard .metrics h3 svg {
+  width: 19px;
+  height: 19px;
+  opacity: .74;
+}
+
+/* Reserve space for the artwork and fit the complete formatted amount. */
+.admin-dashboard .metrics b {
+  grid-area: 2 / 1;
+  margin-top: 10px;
+  font-size: clamp(12px, 120cqw / var(--value-length, 1), var(--number-size));
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.17;
+  letter-spacing: -.03em;
+  overflow-wrap: anywhere;
+}
+
+.admin-dashboard .metrics b small {
+  font-size: .77em;
+  margin-right: 3px;
+}
+
+.admin-dashboard .metrics em {
+  grid-area: 3 / 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.admin-dashboard .metrics em svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2;
+}
+
+.admin-dashboard .metrics .week {
+  grid-template-rows: auto auto minmax(70px, 1fr);
+  padding: var(--card-padding) calc(var(--card-padding) + 3px) 16px;
+  background:
+    radial-gradient(ellipse at right 10%, #62cfff, transparent 62%),
+    linear-gradient(140deg, #1152c4, #1877eb);
+  color: #fff;
+  --number-size: 37px;
+  --illustration: url('/brand/admin/sun.svg');
+}
+
+.admin-dashboard .metrics .money {
+  grid-area: 2 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.admin-dashboard .metrics .money em {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #d6fff2;
+}
+
+.admin-dashboard .metrics :is(.week, .k0, .k1)::after {
+  content: '';
+  grid-area: 2 / 2 / 4 / 3;
+  justify-self: end;
+  width: min(100%, 90px);
+  margin: -3px -8px -6px 0;
+  background: var(--illustration) center / contain no-repeat;
+  pointer-events: none;
+}
+
+.admin-dashboard .metrics .week::after {
+  grid-area: 1 / 2 / 3 / 3;
+  width: min(calc(100% - 20px), 138px);
+  margin: -7px 15px 4px 0;
+}
+
+.admin-dashboard .bars {
+  grid-area: 3 / 1 / 4 / -1;
+  display: flex;
+  gap: 5%;
+  margin: 6px 0 22px;
+  background: repeating-linear-gradient(transparent 0 calc(33.33% - 1px), #fff2 calc(33.33% - 1px) 33.33%);
+}
+
+.admin-dashboard .bars div {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  justify-content: center;
+  align-items: flex-end;
+}
+
+.admin-dashboard .bars div:nth-child(1) { --bar: #8adfff; }
+.admin-dashboard .bars div:nth-child(2) { --bar: #3cf2dd; }
+.admin-dashboard .bars div:nth-child(3) { --bar: #a2f665; }
+.admin-dashboard .bars div:nth-child(4) { --bar: #ffbc51; }
+.admin-dashboard .bars div:nth-child(5) { --bar: #ff90b4; }
+.admin-dashboard .bars div:nth-child(6) { --bar: #ff8477; }
+.admin-dashboard .bars div:last-child { --bar: #ffdb2e; }
+
+.admin-dashboard .bars mark {
+  width: min(100%, 34px);
+  min-height: 1px;
+  border-radius: 8px 8px 3px 3px;
+  background: linear-gradient(color-mix(in srgb, var(--bar) 59%, white), var(--bar));
+  box-shadow: inset 0 2px #fff6;
+}
+
+.admin-dashboard .bars time {
+  position: absolute;
+  top: calc(100% + 5px);
+  font-size: clamp(9px, 4.5cqw, 12px);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.admin-dashboard .bars div:last-child time {
+  color: #fff8ae;
+}
+
+.admin-dashboard .k0 {
+  color: #004938;
+  background: linear-gradient(142deg, #c5ffe3, #58eac2);
+  --illustration: url('/brand/admin/soda.svg');
+  --accent: #008365;
+}
+
+.admin-dashboard .k1 {
+  color: #73183c;
+  background: linear-gradient(141deg, #ffe7cf, #ff8fb7);
+  --illustration: url('/brand/admin/peach.svg');
+  --accent: #ca215a;
+}
+
+.admin-dashboard .metrics .spark {
+  grid-area: 4 / 1 / 5 / -1;
+  align-self: end;
+  contain: size;
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  height: min(100%, 72px);
+  color: var(--accent);
+}
+
+/* On compact cards put the illustration next to the change, below long totals. */
+@container (max-width: 175px) {
+  .admin-dashboard .metrics :is(.k0, .k1) .long-value { grid-column: 1 / -1; }
+  .admin-dashboard .metrics :is(.k0, .k1):has(.long-value)::after {
+    grid-row: 3;
+    width: min(100%, 42px);
+    margin: 1px -6px -14px 0;
+  }
+}
+
+.admin-dashboard .metrics :is(.k2, .k3) {
+  grid-template-rows: auto 1fr;
+  padding-block: calc(var(--card-padding) - 4px);
+  --number-size: 30px;
+}
+
+.admin-dashboard .metrics :is(.k2, .k3) b {
+  margin-top: 4px;
+}
+
+.admin-dashboard .k2 {
+  background: linear-gradient(125deg, #fff387, #ffcd4f);
+  color: #643b05;
+  --accent: #bd6100;
+}
+
+.admin-dashboard .k3 {
+  background: linear-gradient(125deg, #ffdad1, #ff9f87);
+  color: #6e1424;
+  --accent: #d52849;
+}
+
+.admin-dashboard .symbol {
+  grid-area: 2 / 2;
+  place-self: end;
+  color: var(--accent);
+}
+
+.admin-dashboard .symbol svg {
+  width: min(35cqw, 36px);
+  height: auto;
+  stroke-width: 1.9;
+}
+
+.admin-frame[data-admin-theme='park'] .metrics {
+  & .week {
+    background:
+      url('/brand/admin/sky.svg') center / 360px auto,
+      radial-gradient(ellipse at top right, #498ccc, transparent 52%),
+      linear-gradient(132deg, #2a4697, #205aca);
+    border-color: #80cfff80;
+    --illustration: url('/brand/admin/planet.svg');
+  }
+
+  & .bars div:nth-child(4) { --bar: #ffe043; }
+  & .bars div:nth-child(5) { --bar: #ffa343; }
+  & .bars div:nth-child(6) { --bar: #ff7b99; }
+  & .bars div:last-child { --bar: #ffaccf; }
+  & .bars div:last-child time { color: #ffdaea; }
+
+  & .bars mark {
+    box-shadow: 0 0 9px color-mix(in srgb, var(--bar) 40%, transparent), inset 0 1px #fff7;
+  }
+
+  & .k0 {
+    background: linear-gradient(143deg, #164d63, #0c6863);
+    color: #bcffea;
+    border-color: #62fbca61;
+    --illustration: url('/brand/admin/comet.svg');
+    --accent: #53ffd0;
+  }
+
+  & .k1 {
+    background: linear-gradient(142deg, #6a315d, #98375b);
+    color: #ffe8f0;
+    border-color: #ff90bb7a;
+    --illustration: url('/brand/admin/stars.svg');
+    --accent: #ff99bb;
+  }
+
+  & .k2 {
+    background: linear-gradient(125deg, #ffeb83, #ffb845);
+    color: #452b0a;
+    --accent: #944000;
+  }
+
+  & .k3 {
+    background: linear-gradient(125deg, #ffccad, #ff838f);
+    color: #641a2e;
+    --accent: #ae163e;
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .admin-dashboard .metrics > a,
+  .admin-dashboard .metrics > a::after { transition: transform .2s ease; }
+  .admin-dashboard .metrics > a:hover { transform: translateY(-2px); }
+  .admin-dashboard .metrics > a:hover::after { transform: translateY(-3px); }
+}
+
+@media (max-width: 1270px) {
+  .admin-dashboard .metrics {
+    gap: 12px;
+    grid-template-columns: 1.58fr 1fr 1fr .9fr;
+    grid-template-rows: repeat(2, minmax(92px, auto));
+    --card-padding: 15px;
+    --number-size: 29px;
+  }
+  .admin-dashboard .metrics .week { --number-size: 31px; }
+  .admin-dashboard .metrics h3 { font-size: 14px; }
+  .admin-dashboard .metrics :is(.k2, .k3) { --number-size: 26px; }
+  .admin-dashboard .symbol svg { width: 29px; }
+}
+
+@media (max-width: 700px) {
+  .admin-dashboard .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(142px, auto) minmax(141px, auto) minmax(74px, auto);
+    gap: 10px;
+    --card-padding: 14px;
+    --number-size: 24px;
+  }
+
+  .admin-dashboard .metrics.operational { grid-template-rows: minmax(74px, auto); }
+  .admin-dashboard .metrics :is(.week, .k0, .k1) { grid-row: auto; }
+  .admin-dashboard .metrics h3 { font-size: 13px; }
+  .admin-dashboard .metrics h3 svg { width: 16px; height: 16px; }
+  .admin-dashboard .metrics b { margin-top: 4px; }
+  .admin-dashboard .metrics em { margin-top: 4px; font-size: 11px; gap: 3px; }
+  .admin-dashboard .metrics em svg { width: 15px; height: 15px; }
+
+  .admin-dashboard .metrics .week {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(44%, max-content) minmax(45%, 1fr);
+    grid-template-rows: auto auto minmax(40px, 1fr);
+    padding-bottom: 7px;
+    --number-size: 26px;
+  }
+  .admin-dashboard .metrics .week h3 { grid-column: 1; }
+  .admin-dashboard .metrics .week h3 i { display: none; }
+  .admin-dashboard .metrics .money { padding-right: 4px; }
+  .admin-dashboard .metrics .money b { font-size: clamp(12px, 69cqw / var(--value-length, 1), var(--number-size)); }
+  .admin-dashboard .metrics .money em { font-size: 11px; }
+  .admin-dashboard .metrics .week::after {
+    grid-area: 3 / 1;
+    justify-self: start;
+    margin: 0;
+    width: min(95%, 94px);
+  }
+  .admin-dashboard .bars { grid-area: 1 / 2 / 4 / 3; margin: 9px 0 25px; }
+  .admin-dashboard .bars mark { border-radius: 6px 6px 3px 3px; }
+  .admin-dashboard .bars time { font-size: 10px; }
+  .admin-dashboard .bars time span { display: none; }
+  .admin-dashboard .metrics .spark { height: min(100%, 43px); }
+  .admin-dashboard .spark path[stroke] { stroke-width: 4; }
+  .admin-dashboard .metrics :is(.k2, .k3) { --number-size: 23px; }
+  .admin-dashboard .symbol svg { width: 25px; }
+}
+
+@media (max-width: 360px) {
+  .admin-dashboard .metrics { --card-padding: 12px; }
+  .admin-dashboard .bars time { font-size: 9px; }
+}

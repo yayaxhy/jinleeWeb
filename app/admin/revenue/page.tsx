@@ -726,7 +726,7 @@ export default async function AdminRevenuePage(props: PageProps) {
         </div>
       </form>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="admin-revenue grid gap-4 md:grid-cols-2">
         <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-3">
           <h3 className="text-lg font-semibold">当月充值/提现</h3>
           <div className="space-y-1 text-sm text-white/70">
@@ -860,7 +860,7 @@ export default async function AdminRevenuePage(props: PageProps) {
           </div>
         </div>
 
-        <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-4 sm:col-span-2">
+        <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-4 md:col-span-2">
           <h3 className="text-lg font-semibold">重铸分析</h3>
           <div className="grid gap-x-8 gap-y-6 xl:grid-cols-3">
             <section className="text-sm text-white/70">

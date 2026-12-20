@@ -1,9 +1,12 @@
+import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { canEditPeiwanInfo, isHowardReadOnlyDiscordId } from '@/lib/admin';
 import { prisma } from '@/lib/prisma';
 import { buildPeiwanDataObject, normalizePeiwanPayload } from '@/lib/peiwan/payload';
 import { getServerSession } from '@/lib/session';
-import { registerPeiwanProfile } from '@/lib/peiwan/registerPeiwan';
+import { getNextPeiwanId, registerPeiwanProfile } from '@/lib/peiwan/registerPeiwan';
+
+const peiwanIdConflict = () => NextResponse.json({ error: '该陪玩 ID 已被占用' }, { status: 409 });
 
 const ensurePeiwanWriteSession = async () => {
   const session = await getServerSession();
@@ -33,9 +36,7 @@ export async function POST(request: Request) {
     }
     if (peiwanId) {
       const idConflict = await prisma.pEIWAN.findUnique({ where: { PEIWANID: peiwanId } });
-      if (idConflict) {
-        return NextResponse.json({ error: '该陪玩 ID 已被占用' }, { status: 409 });
-      }
+      if (idConflict) return peiwanIdConflict();
     }
 
     await prisma.member.upsert({
@@ -47,8 +48,7 @@ export async function POST(request: Request) {
       },
     });
 
-    const aggregate = await prisma.pEIWAN.aggregate({ _max: { PEIWANID: true } });
-    const nextPeiwanId = peiwanId ?? (aggregate._max.PEIWANID ?? 0) + 1;
+    const nextPeiwanId = peiwanId ?? (await getNextPeiwanId(prisma));
     const data = buildPeiwanDataObject(payload);
     const created = await prisma.pEIWAN.create({
       data: {
@@ -63,6 +63,11 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ peiwanId: created.PEIWANID, type: created.type }, { status: 201 });
   } catch (error) {
+    // Another admin may have submitted the same suggestion after the initial check.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const target = error.meta?.target;
+      if (Array.isArray(target) && target.includes('PEIWANID')) return peiwanIdConflict();
+    }
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }
 }

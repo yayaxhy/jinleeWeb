@@ -1108,7 +1108,7 @@ export default async function CashReconciliationPage(props: PageProps) {
   ) as Array<[ReconciliationTab, string, number]>;
 
   return (
-    <section className="cash-reconciliation-page min-h-screen bg-[#020204] px-4 py-6 text-white sm:px-6 sm:py-10">
+    <section className="cash-reconciliation-page">
       <div className="flex w-full max-w-none flex-col gap-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -1222,7 +1222,7 @@ export default async function CashReconciliationPage(props: PageProps) {
 
         {activeTab === "overview" ? (
           <>
-            <section className="grid gap-4 xl:grid-cols-4">
+            <section className="admin-metrics grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               {isAllFinanceView ? (
                 <>
                   <div className="rounded-3xl border border-amber-300/20 bg-amber-300/10 p-5">

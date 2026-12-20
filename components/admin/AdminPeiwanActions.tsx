@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-export function AdminPeiwanActions({ readOnly = false }: { readOnly?: boolean }) {
+export function AdminPeiwanActions({ readOnly = false, editAnchor }: { readOnly?: boolean; editAnchor?: string }) {
   const router = useRouter();
   const [editDiscordId, setEditDiscordId] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +39,7 @@ export function AdminPeiwanActions({ readOnly = false }: { readOnly?: boolean })
         )}
       </div>
 
-      <div className="rounded-3xl border border-white/10 bg-white/5 p-6 space-y-4">
+      <div id={editAnchor} className="rounded-3xl border border-white/10 bg-white/5 p-6 space-y-4">
         <h3 className="text-xl font-semibold">修改陪玩信息</h3>
         <p className="text-sm text-white/70">输入 Discord ID 或陪玩ID，跳转到对应的编辑页面。</p>
         <form onSubmit={handleSubmit} className="space-y-3">

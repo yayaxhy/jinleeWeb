@@ -164,7 +164,7 @@ export default async function RunningOrdersPage(props: PageProps) {
         <p className="text-sm text-white/60">展示所有 RUNNING 状态订单</p>
       </div>
 
-      <form className="grid gap-3 rounded-2xl border border-white/10 bg-white/5 p-5 md:grid-cols-4" action="/admin/running-orders" method="get">
+      <form className="grid gap-3 rounded-2xl border border-white/10 bg-white/5 p-5 sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto]" action="/admin/running-orders" method="get">
         <div className="space-y-1">
           <label className="text-xs uppercase tracking-[0.4em] text-white/50">订单 ID / 编号</label>
           <input
@@ -201,10 +201,10 @@ export default async function RunningOrdersPage(props: PageProps) {
             placeholder="PEIWANID"
           />
         </div>
-        <div className="md:col-span-4">
+        <div className="flex items-end sm:col-span-2 xl:col-span-1">
           <button
             type="submit"
-            className="inline-flex w-full items-center justify-center rounded-xl bg-[#5c43a3] px-4 py-2 text-sm font-medium text-white hover:bg-[#4a3388]"
+            className="inline-flex min-h-10 w-full items-center justify-center rounded-xl bg-[#5c43a3] px-7 py-2 text-sm font-medium text-white hover:bg-[#4a3388]"
           >
             查询
           </button>
