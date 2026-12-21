@@ -20,7 +20,32 @@ export type SpendOrigin = {
 export type CalendarRule = Pick<
   LoyaltyRule,
   'id' | 'name' | 'series' | 'kind' | 'settings' | 'startsOn' | 'endsOn' | 'stopBefore' | 'revision'
-> & { lastDay: string | null };
+> & { lastDay: string | null; validUntil?: Date | null };
+export const rewardSources = ['voice', 'chat', 'vip', 'lottery', 'scratch', 'blockStack', 'redEnvelope', 'farm'] as const;
+export type RewardSource = (typeof rewardSources)[number];
+export type RewardSwitches = Record<RewardSource, boolean>;
+
+// Older BASE versions predate these switches. Never mutate an old version to
+// introduce defaults: the absence of a switch historically means enabled.
+export function readRewardSwitches(settings: Prisma.JsonValue): RewardSwitches {
+  const values = (settings as { rewards?: Partial<RewardSwitches> })?.rewards;
+  if (values !== undefined && (!values || typeof values !== 'object' || Array.isArray(values)))
+    throw new Error('loyalty_sources_invalid');
+  return Object.fromEntries(rewardSources.map((key) => {
+    const value = values?.[key];
+    if (value !== undefined && typeof value !== 'boolean') throw new Error('loyalty_sources_invalid');
+    return [key, value ?? true];
+  })) as RewardSwitches;
+}
+
+export async function rewardSwitchesTx(tx: Prisma.TransactionClient, at?: Date) {
+  const [version, other] = await tx.$queryRaw<{ settings: Prisma.JsonValue }[]>`
+    WITH t AS (SELECT coalesce(${at ?? null}::timestamptz, statement_timestamp()) AT TIME ZONE 'UTC' AS instant)
+    SELECT settings FROM loyalty_calendar, t WHERE kind='BASE' AND "validFrom" <= instant
+      AND ("validUntil" IS NULL OR instant < "validUntil")`;
+  if (!version || other) throw new Error('loyalty_version_missing');
+  return readRewardSwitches(version.settings);
+}
 export type SpendPolicy = {
   baseId: number;
   giftId: number;
@@ -75,7 +100,10 @@ export function activeRules(calendar: CalendarRule[], day: string) {
 // Resolve a complete version before creating any points or recording the receipt.
 // A dated campaign replaces the weekly campaign as a whole.
 export function policyForDay(calendar: CalendarRule[], day: string) {
-  const active = activeRules(calendar, day);
+  return policyForActive(activeRules(calendar, day), day);
+}
+
+function policyForActive(active: CalendarRule[], day: string) {
   const base = one(active.filter((r) => r.kind === 'BASE'));
   const gift = one(active.filter((r) => r.kind === 'GIFT'));
   const dated = active.filter((r) => r.kind === 'DATED');
@@ -201,7 +229,12 @@ export async function registerSpendTx(
   vipLevel: number,
 ) {
   const day = businessDay(origin.at);
-  const { policy, vip } = policyForDay(await calendarTx(tx, day), day);
+  // Date-only previews show the last version that day. A receipt belongs to
+  // its exact interval, even if it is processed after another publication.
+  const versions = await tx.$queryRaw<CalendarRule[]>`SELECT * FROM loyalty_calendar
+    WHERE "validFrom" <= (${origin.at}::timestamptz AT TIME ZONE 'UTC')
+      AND ("validUntil" IS NULL OR "validUntil" > (${origin.at}::timestamptz AT TIME ZONE 'UTC')) ORDER BY id`;
+  const { policy, vip } = policyForActive(versions, day);
   if (!Number.isInteger(vipLevel) || vipLevel < 0 || vipLevel > 12) throw new Error('invalid_loyalty_tier');
   const vipRate = new D(vip[vipLevel]).div(100);
   // A duplicate key must abort the entire financial transaction.

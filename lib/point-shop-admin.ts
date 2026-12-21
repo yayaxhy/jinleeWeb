@@ -31,10 +31,12 @@ export function parsePointShopAdminFields(body: unknown) {
   if (!name || name.length > 100 || description.length > 1000 || !pointsCost || Number(pointsCost) <= 0 ||
       (body.stock !== null && !integer(body.stock, 0)) ||
       !integer(body.couponExpireDays, 1, 36500) || !integer(body.sortOrder, 0) ||
+      (Object.hasOwn(body, 'allowAllUsers') && typeof body.allowAllUsers !== 'boolean') ||
       typeof body.isActive !== 'boolean' || (body.voucherRule !== null && !rule)) throw invalid();
   return {
     name, description: description || null, pointsCost: new Prisma.Decimal(pointsCost),
     ...(Object.hasOwn(body, 'imageUrl') ? { imageUrl: parseImageUrl(body.imageUrl) } : {}),
+    ...(typeof body.allowAllUsers === 'boolean' ? { allowAllUsers: body.allowAllUsers } : {}),
     stock: body.stock as number | null, couponExpireDays: body.couponExpireDays as number,
     sortOrder: body.sortOrder as number, isActive: body.isActive, voucherRule: rule,
   };
@@ -54,7 +56,9 @@ export async function readPointShopAdmin(db: Pick<PrismaClient, 'pointShopItem' 
     items: items.map((item) => ({
       id: item.id, name: item.name, description: item.description ?? '',
       imageUrl: item.imageUrl,
+      allowAllUsers: item.allowAllUsers,
       canEditVoucher: item.deliveryType === 'COUPON' || item.sku === 'BLOCK_STACK_VOUCHER',
+      manualRedemption: item.deliveryType === 'MANUAL' && item.sku !== 'BLOCK_STACK_VOUCHER',
       pointsCost: item.pointsCost.toString(), stock: item.stock,
       couponExpireDays: item.couponExpireDays, sortOrder: item.sortOrder,
       isActive: item.isActive, voucherRule: parseCustomVoucherRule(item.voucherRule),
@@ -74,9 +78,11 @@ export async function savePointShopAdmin(
   const expectedUpdatedAt = typeof body.expectedUpdatedAt === 'string' ? new Date(body.expectedUpdatedAt) : null;
   const toggleOnly = !create && body.action === 'toggle';
   const imageOnly = !create && body.action === 'image';
+  const audienceOnly = !create && body.action === 'audience';
   if (!create && (!id || !expectedUpdatedAt || !Number.isFinite(expectedUpdatedAt.getTime()))) throw invalid();
   if (toggleOnly && typeof body.isActive !== 'boolean') throw invalid();
-  const fields = toggleOnly || imageOnly ? null : parsePointShopAdminFields(body);
+  if (audienceOnly && typeof body.allowAllUsers !== 'boolean') throw invalid();
+  const fields = toggleOnly || imageOnly || audienceOnly ? null : parsePointShopAdminFields(body);
   const imageUrl = imageOnly ? parseImageUrl(body.imageUrl) : fields?.imageUrl;
   if (imageUrl) await assertCopyImagesExist({ imageUrl }, new Set(['imageUrl']));
   if (create && !fields?.voucherRule) throw invalid();
@@ -84,15 +90,17 @@ export async function savePointShopAdmin(
   const apply=async(tx:Tx)=>{
     const current = create ? null : await tx.pointShopItem.findUnique({ where: { id } });
     if (!create && (!current || current.updatedAt.getTime() !== expectedUpdatedAt!.getTime())) throw conflict();
-    const activating=fields?.isActive ?? body.isActive;
-    if(!imageOnly && activating && current?.deliveryType==='BALANCE')throw new PointShopAdminError(m.balance,400);
-    if (current && !imageOnly && current.deliveryType !== 'COUPON' && current.sku !== 'BLOCK_STACK_VOUCHER') throw invalid();
+    // Manual items have no coupon editor. Their card can change the audience
+    // without gaining access to stock, delivery details or balance products.
+    if (audienceOnly && (current?.deliveryType !== 'MANUAL' || current.sku === 'BLOCK_STACK_VOUCHER')) throw invalid();
+    const active = audienceOnly ? current?.isActive : fields?.isActive ?? body.isActive;
+    if (!imageOnly && active && current?.deliveryType === 'BALANCE') throw new PointShopAdminError(m.balance, 400);
+    if (current && !imageOnly && !audienceOnly && current.deliveryType !== 'COUPON' && current.sku !== 'BLOCK_STACK_VOUCHER') throw invalid();
     // Legacy coupons keep their identity and names: some pre-enum gift coupons
     // still use the original name during fulfillment. Never convert them in place.
     if (current && fields && ((current.voucherRule === null) !== (fields.voucherRule === null))) throw invalid();
     if (!imageOnly && current?.voucherRule != null && !parseCustomVoucherRule(current.voucherRule)) throw invalid();
     const rule = fields?.voucherRule ?? parseCustomVoucherRule(current?.voucherRule);
-    const active = fields?.isActive ?? body.isActive;
     if(!imageOnly && active && isBlockedCrown({sku:current?.sku??'',name:fields?.name??current?.name??'',
         couponType:current?.couponType??null,voucherRule:rule}))throw new PointShopAdminError(m.crown,400);
     if (!imageOnly && active && rule?.kind === 'GIFT') {
@@ -106,7 +114,7 @@ export async function savePointShopAdmin(
         deliveryType: 'COUPON', couponType: null,
       }, select: { id: true } });
     }
-    const data = imageOnly ? { imageUrl } : fields ? {
+    const data = imageOnly ? { imageUrl } : audienceOnly ? { allowAllUsers: body.allowAllUsers as boolean } : fields ? {
       ...fields,
       name: current!.voucherRule === null ? current!.name : fields.name,
       voucherRule: fields.voucherRule ?? Prisma.DbNull,

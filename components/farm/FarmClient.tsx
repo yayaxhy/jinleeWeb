@@ -1572,7 +1572,7 @@ export function FarmClient({ initialDashboard }: Props) {
               { title: siteCopy("site.components.farm.farmclient.e51cce800cf2"), hint: siteCopy("site.components.farm.farmclient.bff7904be8e6"), value: balanceAmount, onChange: setBalanceAmount, action: () => runAction('exchange_balance', { amount: balanceAmount }, 'exchange_balance'), loading: 'exchange_balance', button: siteCopy("site.components.farm.farmclient.1f56bd992b74") },
               { title: siteCopy("site.components.farm.farmclient.f27299e70090"), hint: siteCopy("site.components.farm.farmclient.861f53f379cf"), value: pointAmount, onChange: setPointAmount, action: () => runAction('exchange_points', { amount: pointAmount }, 'exchange_points'), loading: 'exchange_points', button: siteCopy("site.components.farm.farmclient.4e2fe50f7fd4") },
               { title: siteCopy("site.components.farm.farmclient.f7569b5652d6"), hint: siteCopy("site.components.farm.farmclient.bba05bc59b0c"), value: coinAmount, onChange: setCoinAmount, action: () => runAction('exchange_coins_to_points', { amount: coinAmount }, 'exchange_coins_to_points'), loading: 'exchange_coins_to_points', button: siteCopy("site.components.farm.farmclient.42a6bb595ff0") },
-            ].map((item) => (
+            ].filter((item) => item.loading !== 'exchange_coins_to_points' || homeDashboard.coinsToPointsEnabled).map((item) => (
               <div key={item.title} className="rounded-[24px] border border-[#d7bc83]/35 bg-white/72 p-4">
                 <div className="flex flex-col gap-1"><p className="text-base font-semibold tracking-[0.04em] text-[#38240d]">{item.title}</p><p className="text-sm text-[#7b6131]">{item.hint}</p></div>
                 <div className="mt-4 flex flex-col gap-3 sm:flex-row">

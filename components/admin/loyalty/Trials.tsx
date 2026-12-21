@@ -485,7 +485,7 @@ export function Balance({ owner }: { owner: OwnerInfo }) {
                 {d.rates.map((r) => (
                   <tr key={r.version}>
                     <td>{r.version}</td>
-                    <td>{r.startsOn === '1970-01-01' ? '—' : dateText(r.startsOn)}</td>
+                    <td>{r.effectiveAt ? berlinTime(r.effectiveAt) : r.startsOn === '1970-01-01' ? '—' : dateText(r.startsOn)}</td>
                     <td>{r.percent}%</td>
                     <td>{r.basis} 元</td>
                     <td>{r.earned} 元</td>

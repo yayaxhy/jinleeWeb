@@ -53,6 +53,7 @@ export type PointShopCartLineView = {
   itemId: string;
   sku: string;
   name: string;
+  imageUrl: string | null;
   quantity: number;
   unitPoints: Prisma.Decimal;
   subtotalPoints: Prisma.Decimal;
@@ -219,6 +220,7 @@ async function loadOpenCartViewTx(
               id: true,
               sku: true,
               name: true,
+              imageUrl: true,
               stock: true,
             },
           },
@@ -240,6 +242,7 @@ async function loadOpenCartViewTx(
       itemId: line.itemId,
       sku: line.item?.sku ?? line.itemId,
       name: line.voucherRuleSnapshot !== null ? line.itemNameSnapshot : line.item?.name ?? line.itemNameSnapshot,
+      imageUrl: line.item?.imageUrl ?? null,
       quantity: line.quantity,
       unitPoints: DEC(line.unitPoints),
       subtotalPoints,
@@ -286,6 +289,7 @@ export async function shopViewTx(tx:Prisma.TransactionClient,identity:PointShopU
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
         select: {
           id: true, isActive:true,
+          allowAllUsers: true,
           createdAt: true,
           couponType: true,
           sku: true,
@@ -350,7 +354,10 @@ function checkoutSnapshot(
   remaining: Prisma.Decimal,
 ) {
   const available = Math.min(quote.limit, item.stock ?? 99, maxQuantity(remaining, quote.hold));
-  return JSON.stringify([item.sku, item.deliveryType, item.couponType, item.stock, quote.limit, available]);
+  // Preserve the existing token for unchanged listings and detect switches
+  // even when both policies happen to allow the same quantity.
+  return JSON.stringify([item.sku, item.deliveryType, item.couponType, item.stock, quote.limit, available,
+    ...(quote.budgetExempt ? [true] : [])]);
 }
 
 export async function addPointShopCartItem(params: {
@@ -376,6 +383,7 @@ export async function addPointShopCartItem(params: {
       select: {
         id: true,
         createdAt: true,
+        allowAllUsers: true,
         couponType: true,
         deliveryType: true,
         sku: true,
@@ -543,6 +551,7 @@ export async function deliverPointShopOrderItemTx(
     orderId: string;
     orderItemId: string;
     subsidyHold: Prisma.Decimal;
+    budgetExempt: boolean;
     itemSku: string;
     itemName: string;
     owner: PointShopUserIdentity;
@@ -590,6 +599,7 @@ export async function deliverPointShopOrderItemTx(
         itemName,
         quantity: 1,
         subsidyHold: params.subsidyHold,
+        budgetExempt: params.budgetExempt,
         unitPoints,
         subtotalPoints: unitPoints,
         deliveryStatus: PointShopDeliveryStatus.DELIVERED,
@@ -626,6 +636,7 @@ export async function deliverPointShopOrderItemTx(
         itemName,
         quantity: 1,
         subsidyHold: params.subsidyHold,
+        budgetExempt: params.budgetExempt,
         unitPoints,
         subtotalPoints: unitPoints,
         deliveryStatus: PointShopDeliveryStatus.DELIVERED,
@@ -664,6 +675,7 @@ export async function deliverPointShopOrderItemTx(
         itemName,
         quantity: 1,
         subsidyHold: params.subsidyHold,
+        budgetExempt: params.budgetExempt,
         unitPoints,
         subtotalPoints: unitPoints,
         deliveryStatus: PointShopDeliveryStatus.DELIVERED,
@@ -704,6 +716,7 @@ export async function deliverPointShopOrderItemTx(
       unitPoints,
       subtotalPoints,
       deliveryStatus: PointShopDeliveryStatus.PENDING,
+      budgetExempt: params.budgetExempt,
       deliveryNote: '需人工发放',
       issuedAt: new Date(),
     },
@@ -780,6 +793,7 @@ export async function checkoutPointShopCart(params: {
               sku: true,
               name: true,
               isActive: true,
+              allowAllUsers: true,
               stock: true,
               deliveryType: true,
               couponType: true,
@@ -805,7 +819,7 @@ export async function checkoutPointShopCart(params: {
       const terms = await loadShopTermsTx(tx, params.identity.dlmId);
       let remaining = terms.remaining;
       let catalogChanged = false;
-      const holds = new Map<string, Prisma.Decimal>();
+      const quotes = new Map<string, NonNullable<ReturnType<typeof quoteListing>>>();
       for (const line of lines) {
         const item = line.item;
         if (!item?.isActive) continue;
@@ -825,7 +839,7 @@ export async function checkoutPointShopCart(params: {
         }
         const qty = Math.min(allowed, line.quantity);
         remaining = remaining.sub(quote.hold.mul(qty));
-        holds.set(line.itemId, quote.hold);
+        quotes.set(line.itemId, quote);
         const rule = parseCustomVoucherRule(item.voucherRule);
         const snapshot = parseCustomVoucherRule(line.voucherRuleSnapshot);
         const ruleChanged = (rule ? customVoucherRuleKey(rule) : null) !== (snapshot ? customVoucherRuleKey(snapshot) : null);
@@ -1000,12 +1014,13 @@ export async function checkoutPointShopCart(params: {
       );
 
       for (const item of createdItems) {
-        const hold = item.itemId ? holds.get(item.itemId) : undefined;
-        if (!hold) throw new Error('missing_shop_quote');
+        const quote = item.itemId ? quotes.get(item.itemId) : undefined;
+        if (!quote) throw new Error('missing_shop_quote');
         await deliverPointShopOrderItemTx(tx, {
           orderId: order.id,
           orderItemId: item.id,
-          subsidyHold: hold,
+          subsidyHold: quote.hold,
+          budgetExempt: quote.budgetExempt,
           itemSku: item.itemSku,
           itemName: item.itemName,
           owner: params.identity,

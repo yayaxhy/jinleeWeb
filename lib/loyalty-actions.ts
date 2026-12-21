@@ -101,7 +101,7 @@ export async function runOperation(
       await tx.$executeRaw`SAVEPOINT loyalty_mutation`;
       let result: Result;
       try {
-        if (audit.action !== 'SAVE' && audit.action !== 'DELETE' && audit.action !== 'PRODUCT')
+        if (['ADD', 'DEBIT', 'CORRECT', 'OWNER'].includes(audit.action))
           reasonOf(input.reason);
         result = { id, ok: true, ...(await apply(tx, businessDay(new Date()), audit)) };
       } catch (error) {

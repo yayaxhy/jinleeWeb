@@ -49,6 +49,7 @@ export default async function PointShopPage() {
             itemId: line.itemId,
             sku: line.sku,
             name: line.name,
+            imageUrl: line.imageUrl,
             quantity: line.quantity,
             unitPoints: decToString(line.unitPoints),
             subtotalPoints: decToString(line.subtotalPoints),

@@ -6,11 +6,13 @@ export type PointShopAdminItem = {
   description: string;
   imageUrl: string | null;
   canEditVoucher: boolean;
+  manualRedemption: boolean;
   pointsCost: string;
   stock: number | null;
   couponExpireDays: number | null;
   sortOrder: number;
   isActive: boolean;
+  allowAllUsers: boolean;
   voucherRule: CustomVoucherRule | null;
   updatedAt: string;
 };

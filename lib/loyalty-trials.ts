@@ -21,6 +21,7 @@ const format = (d: Prisma.Decimal) => d.toDecimalPlaces(4).toFixed();
 type Period = {
   version: number;
   startsOn: string;
+  effectiveAt: Date | null;
   percent: Prisma.Decimal;
   paid: Prisma.Decimal;
   promotional: Prisma.Decimal;
@@ -49,7 +50,8 @@ const periodKeys = [
 async function periods(tx: Tx, dlmId: string, omit: string | null = null) {
   const rows = await tx.$queryRaw<
     Period[]
-  >`SELECT * FROM loyalty_budget_periods(${dlmId},${omit}) ORDER BY "startsOn"`;
+  >`SELECT p.*,r."effectiveAt" FROM loyalty_budget_periods(${dlmId},${omit}) p
+    JOIN loyalty_calendar r ON r.id=p.version ORDER BY r."validFrom"`;
   requireValue(rows.length, m.error);
   const totals = Object.fromEntries(
     periodKeys.map((key) => [key, rows.reduce((a, r) => a.add(r[key]), new D(0))]),
@@ -71,6 +73,7 @@ export async function contribution(tx: Tx, dlmId: string) {
     rates: rows.map((r) => ({
       version: r.version,
       startsOn: r.startsOn,
+      effectiveAt: r.effectiveAt?.toISOString() ?? null,
       percent: r.percent.toFixed(),
       basis: format(r.basis),
       earned: format(r.earned),

@@ -1,3 +1,5 @@
+import type { RewardSwitches } from './loyalty-spend';
+
 // JSON contract shared by the admin workspace and its server. No private ledger
 // data or operator-only messages are imported by the customer shop.
 export const tabs = [
@@ -26,6 +28,8 @@ export const actionLabels = {
   SAVE: '保存草稿',
   DELETE: '删除草稿',
   PUBLISH: '预约发布',
+  NOW: '立刻生效',
+  HIDE: '从列表移除',
   CANCEL: '取消安排',
   STOP: '提前结束',
   RESTORE: '恢复为草稿',
@@ -57,8 +61,20 @@ export const sources: Record<string, string> = {
 export const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 export const cycles = { NONE: '不限购', DAY: '每天', WEEK: '每周', MONTH: '每月' };
 export type Cycle = keyof typeof cycles;
+export const rewardLabels = {
+  voice: '语音奖励',
+  chat: '聊天奖励',
+  vip: 'VIP 升级赠分',
+  lottery: '抽奖消费赠分',
+  scratch: '刮刮乐消费赠分',
+  blockStack: '积木游戏消费赠分',
+  redEnvelope: '发红包赠分',
+  farm: '农场金币兑换积分',
+} satisfies Record<keyof RewardSwitches, string>;
+export const rewardKeys = Object.keys(rewardLabels) as (keyof RewardSwitches)[];
 export type Settings = {
   base?: number;
+  rewards?: RewardSwitches;
   vip?: number[];
   ordinary?: number;
   regular?: number;
@@ -81,6 +97,8 @@ export type Rule = {
   name: string;
   settings: Settings;
   startsOn: string;
+  effectiveAt?: string | null;
+  supersededAt?: string | null;
   endsOn: string | null;
   lastDay: string | null;
   stopBefore: string | null;
@@ -120,7 +138,8 @@ export const messages = {
   expired: '登录状态已失效，请重新登录。',
   changed: '内容已更新，本次未执行。请刷新后重新核对。',
   saveFailed: '保存失败，当前规则没有变化，请稍后重试。',
-  future: '生效日期最早是柏林时间明天。',
+  future: '今天的安排请选立刻生效，预约发布请选以后的日期。',
+  expiredEnd: '结束日期已过，请修改后再发布。',
   dateOrder: '结束日期不能早于开始日期。',
   reason: '操作原因请填写 1 到 200 个字。',
   stale: '账户信息已变化，本次未执行。请重新核对后再提交。',

@@ -9,10 +9,27 @@ import { messages as loyalty, newRequestId, type Result } from '@/lib/loyalty-co
 import { request } from './loyalty/common';
 
 const endpoint = '/api/admin/point-shop';
+const imageTypes = 'image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif';
 const pendingKey = 'dlm.loyalty.pending.product';
 const button = 'rounded-xl border border-white/20 px-4 py-2 text-sm hover:bg-white/10 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400';
 const input = 'w-full rounded-xl border border-white/20 bg-[#15141c] px-3 py-2 text-white disabled:opacity-50 focus:outline-2 focus:outline-violet-400';
 const displayDiscount = (rate: string) => String(Number((Number(rate) * 10).toFixed(3)));
+
+function RedemptionSwitch({ checked, disabled, onChange }: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  const help = useId();
+  return <div className="space-y-2">
+    <label className="flex items-center gap-3 text-sm">
+      <input type="checkbox" role="switch" checked={checked} disabled={disabled} aria-describedby={help}
+        onChange={(event) => onChange(event.target.checked)} />
+      允许所有用户兑换
+    </label>
+    <p id={help} className="text-xs leading-5 text-white/60">开启后，所有用户都能看到并用积分兑换这件商品，不受个人返利额度限制。积分、库存和限购规则仍然生效。</p>
+  </div>;
+}
 
 type Editor = {
   original: PointShopAdminItem | null;
@@ -21,12 +38,14 @@ type Editor = {
   kind: 'ORDER_DISCOUNT' | 'GIFT'; discount: string; maxDiscountAmount: string;
   giftName: string; free: boolean;
   imageUrl: string | null;
+  allowAllUsers: boolean;
 };
 function openEditor(item: PointShopAdminItem | null): Editor {
   const rule = item?.voucherRule;
   return {
     original: item, name: item?.name ?? '', description: item?.description ?? '',
     imageUrl: item?.imageUrl ?? null,
+    allowAllUsers: item?.allowAllUsers ?? false,
     pointsCost: item?.pointsCost ?? '', stock: String(item?.stock ?? 0), unlimited: item?.stock == null,
     couponExpireDays: String(item?.couponExpireDays ?? 30), sortOrder: String(item?.sortOrder ?? 0),
     isActive: item?.isActive ?? false, kind: rule?.kind ?? 'ORDER_DISCOUNT',
@@ -58,6 +77,9 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
   const uploadInFlight = useRef(false);
   const refreshInFlight = useRef(false);
   const imageInput = useRef<HTMLInputElement>(null);
+  const cardImageInput = useRef<HTMLInputElement>(null);
+  const cardTarget = useRef<PointShopAdminItem | null>(null);
+  const [quickImage, setQuickImage] = useState(false);
   const editorDialog = useRef<HTMLDialogElement>(null);
   const editorBody = useRef<HTMLDivElement>(null);
   const editorNotice = useRef<HTMLParagraphElement>(null);
@@ -143,13 +165,15 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
     return () => window.removeEventListener('beforeunload', confirmLeaving);
   }, [dirty, uploading]);
 
-  function beginEditor(item: PointShopAdminItem | null) {
+  function beginEditor(item: PointShopAdminItem | null, file?: File) {
     if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current) return;
     if (dirty && !window.confirm('有未保存的修改，确定放弃吗？')) return;
     setEditor(openEditor(item));
+    setQuickImage(!!file);
     setEditorConflict(false);
     setEditorMessage(null);
     setMessage(null);
+    if (file) void uploadImage(file);
   }
   function closeEditor() {
     if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current) return;
@@ -258,7 +282,7 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editor || editorConflict) return;
-    if (editor.original?.canEditVoucher === false) {
+    if (editor.original && (quickImage || !editor.original.canEditVoucher)) {
       void write({ action: 'image', id: editor.original.id, expectedUpdatedAt: editor.original.updatedAt, imageUrl: editor.imageUrl }, false, '已保存', true);
       return;
     }
@@ -271,6 +295,7 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
       id: editor.original?.id, expectedUpdatedAt: editor.original?.updatedAt,
       name: editor.name, description: editor.description, pointsCost: editor.pointsCost,
       imageUrl: editor.imageUrl,
+      allowAllUsers: editor.allowAllUsers,
       stock: editor.unlimited ? null : Number(editor.stock), couponExpireDays: Number(editor.couponExpireDays),
       sortOrder: Number(editor.sortOrder), isActive: editor.isActive, voucherRule,
     }, !editor.original, '已保存', true);
@@ -285,7 +310,7 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
       aria-describedby={help ? `${baseId}-${key}-help` : undefined}
       value={editor?.[key] ?? ''} onChange={(event) => change(key, event.target.value)} />, help);
   const legacy = !!editor?.original && !editor.original.voucherRule;
-  const imageOnly = editor?.original?.canEditVoucher === false;
+  const imageOnly = quickImage || editor?.original?.canEditVoucher === false;
   const working = busy || uploading || refreshing || !!pending;
   const uncertain = pending && !busy && <div role="status" className="flex flex-wrap items-center gap-3">
     {loyalty.unknown}<button type="button" className={button} onClick={checkSaved}>查询结果</button>
@@ -296,6 +321,13 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
   const filtered = !!query || filter !== 'all';
 
   return <div className="space-y-6" aria-busy={working || initialLoading}>
+    <input ref={cardImageInput} type="file" accept={imageTypes} hidden onChange={(event) => {
+      const file = event.currentTarget.files?.[0];
+      const target = cardTarget.current;
+      event.currentTarget.value = '';
+      cardTarget.current = null;
+      if (target && file && !editor && !working && !needsRefresh) beginEditor(target, file);
+    }} />
     {!editor && uncertain}
     {message && <p role={message.error ? 'alert' : 'status'} className={`rounded-xl border px-4 py-3 text-sm ${message.error ? 'border-red-400/30 text-red-200' : 'border-emerald-400/30 text-emerald-200'}`}>{message.text}</p>}
     <div className="space-y-4 rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-5">
@@ -316,7 +348,7 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
     </div>
 
     {editor && <dialog ref={editorDialog} aria-labelledby={`${baseId}-editor-title`} onCancel={(event) => { event.preventDefault(); closeEditor(); }}
-      className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-4xl overflow-hidden rounded-3xl border border-white/15 bg-[#101018] p-0 text-white shadow-2xl backdrop:bg-black/70">
+      className={`m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] ${imageOnly ? 'max-w-md' : 'max-w-4xl'} overflow-hidden rounded-3xl border border-white/15 bg-[#101018] p-0 text-white shadow-2xl backdrop:bg-black/70`}>
       <form onSubmit={save} className="flex max-h-[90dvh] min-h-0 flex-col">
       <div className="shrink-0 border-b border-white/10 px-5 py-4 sm:px-7">
         <h2 id={`${baseId}-editor-title`} data-editor-heading tabIndex={-1} className="text-xl font-semibold outline-none">{editor.original ? '编辑' : '新增券'}</h2>
@@ -329,12 +361,12 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
       <fieldset disabled={working} className="min-w-0 space-y-7">
         <section aria-labelledby={`${baseId}-information-heading`} className="space-y-4">
           <h3 id={`${baseId}-information-heading`} className="font-semibold text-white/90">商品信息</h3>
-          {imageOnly && <p className="text-sm leading-6 text-white/60">此商品仅支持修改图片。</p>}
-          <div className="grid min-w-0 gap-5 sm:grid-cols-[13rem_minmax(0,1fr)]">
-            <div className="space-y-3">
+          {editor.original?.canEditVoucher === false && <p className="text-sm leading-6 text-white/60">此商品仅支持修改图片。</p>}
+          <div className={imageOnly ? 'min-w-0' : 'grid min-w-0 gap-5 sm:grid-cols-[13rem_minmax(0,1fr)]'}>
+            <div className={imageOnly ? 'space-y-3 text-center' : 'space-y-3'}>
               <label htmlFor={`${baseId}-imageUrl`} className="text-sm text-white/75">商品图片</label>
-              <div className="max-w-[13rem]"><PointShopProductImage imageUrl={editor.imageUrl} /></div>
-              <input ref={imageInput} id={`${baseId}-imageUrl`} type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" className="sr-only" tabIndex={-1}
+              <div className={imageOnly ? 'mx-auto max-w-[min(18rem,36dvh)]' : 'max-w-[13rem]'}><PointShopProductImage imageUrl={editor.imageUrl} /></div>
+              <input ref={imageInput} id={`${baseId}-imageUrl`} type="file" accept={imageTypes} className="sr-only" tabIndex={-1}
                 aria-describedby={`${baseId}-image-help`} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadImage(file); }} />
               <button type="button" className={button} disabled={working} onClick={() => imageInput.current?.click()}>{uploading ? '上传中…' : editor.imageUrl ? '更换图片' : '上传图片'}</button>
               <p id={`${baseId}-image-help`} className="text-xs leading-5 text-white/50">图片上传后，点击保存才会生效。</p>
@@ -380,6 +412,7 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
               {numberField('couponExpireDays', '有效天数', '1', '1', '36500', '有效期从兑换成功时开始计算。')}
               {numberField('sortOrder', '排序', '0', '1', '2147483647', '数字越小，展示越靠前。')}
             </div>
+            <RedemptionSwitch checked={editor.allowAllUsers} onChange={(enabled) => change('allowAllUsers', enabled)} />
             <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={editor.isActive} onChange={(event) => change('isActive', event.target.checked)} />上架</label>
             <p className="text-xs leading-5 text-white/50">下架后将停止新的兑换，已兑换的券仍按原规则使用。</p>
           </section>
@@ -400,6 +433,7 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
         <div className="min-w-0 space-y-3">
         <div className="flex items-start justify-between gap-3"><h2 id={`${baseId}-item-${index}`} className="break-words text-lg font-semibold">{item.name}</h2>
           <span className={`shrink-0 text-sm ${item.isActive ? 'text-emerald-300' : 'text-white/50'}`}>{item.isActive ? '已上架' : '已下架'}</span></div>
+        {item.allowAllUsers && <span className="inline-flex rounded-full bg-violet-400/15 px-2.5 py-1 text-xs text-violet-200">所有用户可兑</span>}
         {item.description && <p className="whitespace-pre-wrap break-words text-sm text-white/65">{item.description}</p>}
         <dl className="grid grid-cols-2 gap-x-5 gap-y-3 text-sm sm:grid-cols-3 xl:grid-cols-4">
           <div><dt className="text-white/50">兑换积分</dt><dd>{item.pointsCost}</dd></div>
@@ -413,8 +447,14 @@ export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
             {item.voucherRule.kind === 'ORDER_DISCOUNT' && <div><dt className="text-white/50">最高优惠金额</dt><dd>{item.voucherRule.maxDiscountAmount}</dd></div>}
           </>}
         </dl>
+        {item.manualRedemption && <RedemptionSwitch checked={item.allowAllUsers} disabled={working || needsRefresh}
+          onChange={(enabled) => void write({ action: 'audience', id: item.id, expectedUpdatedAt: item.updatedAt, allowAllUsers: enabled }, false, '已保存')} />}
         <div className="flex flex-wrap gap-3">
           <button className={button} disabled={working || needsRefresh} aria-describedby={`${baseId}-item-${index}`} onClick={() => beginEditor(item)}>编辑</button>
+          <button type="button" className={button} disabled={working || needsRefresh} aria-describedby={`${baseId}-item-${index}`}
+            onClick={() => { cardTarget.current = item; cardImageInput.current?.click(); }}>
+            {item.imageUrl ? '更换图片' : '上传图片'}
+          </button>
           {item.canEditVoucher && <button className={button} disabled={working || needsRefresh} aria-describedby={`${baseId}-item-${index}`} onClick={() => void write({ action: 'toggle', id: item.id, expectedUpdatedAt: item.updatedAt, isActive: !item.isActive }, false, item.isActive ? '已下架' : '已上架')}>{item.isActive ? '下架' : '上架'}</button>}
         </div>
         </div>

@@ -6,7 +6,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { PointShopProductImage } from './PointShopProductImage';
 import { PointShopDialog } from './PointShopDialog';
 import { CustomVoucherDetails } from './CustomVoucherDetails';
-import { formatPointShopAmount as fmt, pointShopShortfall } from '@/lib/point-shop-display';
+import { formatPointShopAmount as fmt, pointShopQuantityLabel, pointShopShortfall } from '@/lib/point-shop-display';
 import { formatAmountDown2 } from '@/lib/numberFormat';
 import type { CustomVoucherRule } from '@/lib/custom-voucher';
 
@@ -30,6 +30,7 @@ type CartLineView = {
   itemId: string;
   sku: string;
   name: string;
+  imageUrl: string | null;
   quantity: number;
   unitPoints: string;
   subtotalPoints: string;
@@ -293,6 +294,7 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
             <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-4">
               {visibleItems.map((item, index) => {
                 const maxQty = Math.max(1, Math.min(item.maxQuantity, item.stock ?? 99));
+                const inCart = cart?.lines.find((line) => line.itemId === item.id)?.quantity ?? 0;
                 const qty = Math.min(qtyBySku[item.sku] ?? 1, maxQty);
                 return (
                   <article key={item.id} aria-labelledby={`${baseId}-item-${index}`} className={`min-w-0 rounded-2xl border bg-white p-4 shadow-sm flex flex-col gap-4 border-black/10`}>
@@ -315,8 +317,7 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
                       <p className="text-xs text-gray-500"><SiteText copyKey="site.components.profile.pointshopclient.421a8448a386" /></p>
                       <p className="break-all text-2xl font-mono text-[#a06b00]">{fmt(item.pointsCost)}</p>
                     </div>
-                    <p className="text-xs text-gray-500">{item.maxQuantity < Math.min(99, item.stock ?? 99)
-                      ? `限购 ${item.maxQuantity} 件` : item.stock === null ? '不限量' : `库存 ${item.stock}`}</p>
+                    <p className="text-xs text-gray-500">{pointShopQuantityLabel(item.maxQuantity, item.stock, inCart)}</p>
                   </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
@@ -418,7 +419,8 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
               {cart.lines.map((line) => (
                 <div key={`${line.itemId}-${line.sku}`} className="rounded-2xl border border-black/10 p-3">
                   <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {line.imageUrl && <div className="w-16 shrink-0"><PointShopProductImage imageUrl={line.imageUrl} className="[&_img]:p-1" /></div>}
                       <p className="break-words font-medium">{line.name}</p>
                     </div>
                     <div className="text-right">

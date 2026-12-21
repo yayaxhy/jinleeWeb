@@ -55,6 +55,7 @@ function Snapshot({ raw, action, config }: { raw: Row['before']; action: string;
           ['状态', raw.isActive ? '已上架' : '已下架'],
           ['商品说明', String(raw.description || '—')],
           ['商品图片', String(raw.imageUrl || '—')],
+          ['允许所有用户兑换', raw.allowAllUsers === true ? '开启' : '关闭'],
           ...(effect
             ? ([
                 ['礼物名称', String(effect.giftName ?? '—')],

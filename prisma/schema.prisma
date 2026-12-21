@@ -2344,6 +2344,7 @@ model VipBenefitGrant {
   vipLevel      Int
   benefitCode   String
   benefitLabel  String
+  pointsSkipped Boolean  @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -2731,6 +2732,7 @@ model PointShopItem {
   pointsCost          Decimal               @db.Decimal(19, 4)
   stock               Int?
   isActive            Boolean               @default(true)
+  allowAllUsers       Boolean               @default(false)
   deliveryType        PointShopDeliveryType @default(COUPON)
   couponType          CouponType?
   couponExpireDays    Int?
@@ -2840,6 +2842,7 @@ model PointShopOrderItem {
 
 model PointShopGrant {
   subsidyHold              Decimal @default(0) @db.Decimal(19, 4)
+  budgetExempt             Boolean @default(false)
   id                 String                  @id @default(cuid())
   orderId            String
   orderItemId        String
@@ -3305,6 +3308,7 @@ model LoyaltyRule {
   name        String
   settings    Json
   startsOn    String
+  effectiveAt DateTime? @db.Timestamp(3)
   endsOn      String?
   stopBefore  String?
   revision    Int      @default(1)

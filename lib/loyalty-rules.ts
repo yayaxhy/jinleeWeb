@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type PrismaClient, type LoyaltyRule } from '@prisma/client';
-import { calendarTx, weekdayOf, type CalendarRule } from './loyalty-spend';
+import { businessDay, calendarTx, weekdayOf, readRewardSwitches, rewardSources, type CalendarRule } from './loyalty-spend';
 import { loadShopTermsTx, isBlockedCrown, quoteListing } from './loyalty-shop';
 import { decimal, json, object, text, requireValue, runOperation, type Tx, type Input } from './loyalty-actions';
 import {
@@ -46,7 +46,12 @@ export function parseSettings(kind: RuleKind, input: unknown): Settings {
       requireValue(rate >= vip[i - 1], `VIP ${i} 的加成不能低于上一级。`);
       vip.push(rate);
     }
-    return { base, vip };
+    if (s.rewards !== undefined) {
+      const switches = object(s.rewards);
+      requireValue(Object.keys(switches).length === rewardSources.length &&
+        rewardSources.every((source) => typeof switches[source] === 'boolean'));
+    }
+    return { base, vip, rewards: readRewardSwitches({ rewards: s.rewards as Settings['rewards'] }) };
   }
   if (kind === 'GIFT')
     return { ordinary: integer(s.ordinary, '普通礼物倍率'), regular: integer(s.regular, '平日专属打赏倍率') };
@@ -85,9 +90,9 @@ export function parseSettings(kind: RuleKind, input: unknown): Settings {
   return result;
 }
 
-function validateDates(kind: RuleKind, from: string, end: string | null, today: string) {
+function validateDates(kind: RuleKind, from: string, end: string | null, today: string, allowToday = false) {
   requireValue(isoDay(from), '请选择生效日期。');
-  requireValue(from > today, m.future);
+  requireValue(allowToday ? from >= today : from > today, allowToday ? m.changed : m.future);
   if (end || kind === 'DATED' || kind === 'PROMO') {
     requireValue(end && isoDay(end), '请选择结束日期。');
     requireValue(end >= from, m.dateOrder);
@@ -102,7 +107,8 @@ function nameOf(kind: RuleKind, input: unknown) {
   );
   return name;
 }
-function ruleView(row: LoyaltyRule, lastDay?: string | null): Rule {
+function ruleView(row: LoyaltyRule, boundary?: CalendarRule): Rule {
+  const until = boundary?.validUntil;
   return {
     id: row.id,
     kind: row.kind as RuleKind,
@@ -111,18 +117,27 @@ function ruleView(row: LoyaltyRule, lastDay?: string | null): Rule {
     settings: row.settings as Settings,
     revision: row.revision,
     startsOn: row.startsOn,
+    effectiveAt: row.effectiveAt?.toISOString() ?? null,
+    supersededAt: until && businessDay(until) === businessDay(new Date(until.getTime() - 1))
+      ? until.toISOString() : null,
     endsOn: row.endsOn,
     stopBefore: row.stopBefore,
     basedOn: row.basedOn,
     status: row.status,
-    lastDay: lastDay ?? row.endsOn,
+    lastDay: boundary?.lastDay ?? row.endsOn,
   };
 }
 export async function listRules(tx: Tx) {
   const calendar = await calendarTx(tx);
-  const boundaries = new Map(calendar.map((r) => [r.id, r.lastDay]));
+  const boundaries = new Map(calendar.map((r) => [r.id, r]));
+  // A cancelled version stays immutable. Its removal receipt controls only
+  // visibility in the schedule and survives reloads and request retries.
+  const hidden = new Set((await tx.loyaltyOperation.findMany({
+    where: { action: 'HIDE', status: 'SUCCESS' }, select: { related: true },
+  })).map((op) => op.related));
   const rows = await tx.loyaltyRule.findMany({ where: { status: { not: 'DELETED' } }, orderBy: { id: 'desc' } });
-  return rows.map((row) => ruleView(row, boundaries.get(row.id)));
+  return rows.filter((row) => row.status !== 'CANCELLED' || !hidden.has(String(row.id)))
+    .map((row) => ruleView(row, boundaries.get(row.id)));
 }
 export async function configuration(tx: Tx, day: string): Promise<Configuration> {
   const rules = await listRules(tx);
@@ -163,15 +178,16 @@ export async function validateProducts(tx: Tx, settings: Settings, kind: string)
 // Rebuild effective end dates for a proposed replacement without changing any
 // published rows. Cancelling one may reveal an older, conflicting version.
 export function effectiveCalendar(rules: Rule[]): CalendarRule[] {
-  const seen = new Map<string, string>();
+  const seen = new Map<string, Rule>();
   return rules
     .filter((r) => r.status === 'PUBLISHED')
-    .sort((a, b) => b.startsOn.localeCompare(a.startsOn))
+    .sort((a, b) => b.startsOn.localeCompare(a.startsOn) || (b.effectiveAt ?? '').localeCompare(a.effectiveAt ?? ''))
     .map((r) => {
       const next = seen.get(r.series);
-      requireValue(next !== r.startsOn, `${dateText(r.startsOn)} 已有相同设置的生效安排，请先取消原安排。`);
-      seen.set(r.series, r.startsOn);
-      const ends = [r.endsOn, r.stopBefore && shiftDay(r.stopBefore, -1), next && shiftDay(next, -1)].filter(
+      requireValue(next?.startsOn !== r.startsOn || (next.effectiveAt ?? null) !== (r.effectiveAt ?? null),
+        `${dateText(r.startsOn)} 已有相同设置的生效安排，请先取消原安排。`);
+      seen.set(r.series, r);
+      const ends = [r.endsOn, r.stopBefore && shiftDay(r.stopBefore, -1), next && shiftDay(next.startsOn, -1)].filter(
         (v): v is string => !!v,
       );
       return { ...r, lastDay: ends.sort()[0] ?? null };
@@ -224,14 +240,16 @@ export async function draftCalendar(tx: Tx, rules: Rule[], id: unknown, revision
   requireValue(draft.revision === revision);
   requireValue(isoDay(draft.startsOn), '请选择生效日期。');
   await validateProducts(tx, draft.settings, draft.kind);
-  return proposedCalendar(tx, rules, { ...draft, status: 'PUBLISHED' });
+  const now = new Date();
+  return proposedCalendar(tx, rules, { ...draft, status: 'PUBLISHED',
+    effectiveAt: draft.startsOn === businessDay(now) ? now.toISOString() : null });
 }
 
 export async function changeRule(client: PrismaClient, actor: string, input: Input) {
   const action = text(input.action) as Action;
   const kind = text(input.kind) as RuleKind;
   requireValue(
-    kinds.includes(kind) && ['SAVE', 'PUBLISH', 'CANCEL', 'STOP', 'DELETE', 'RESTORE'].includes(action),
+    kinds.includes(kind) && ['SAVE', 'PUBLISH', 'NOW', 'HIDE', 'CANCEL', 'STOP', 'DELETE', 'RESTORE'].includes(action),
   );
   return runOperation(
     client,
@@ -273,14 +291,19 @@ export async function changeRule(client: PrismaClient, actor: string, input: Inp
             basedOn: prior.id,
           },
         });
-        return save(ruleView(row), copy ? '草稿已保存，当前规则不变。' : '已生成草稿，请核对后再预约发布。');
+        return save(ruleView(row), copy ? '草稿已保存，当前规则不变。' : '已生成草稿，请核对后再发布。');
       }
       if (action === 'SAVE') {
         const name = nameOf(kind, input.name);
-        const settings = parseSettings(kind, input.settings);
+        // An old form which omits the switches must not turn off-policy
+        // sources back on when saving an unrelated setting.
+        const raw = object(input.settings);
+        const inherited = prior ?? rules.find((r) => r.kind === 'BASE' && ruleStatus(r, day) === '生效中');
+        const settings = parseSettings(kind, kind === 'BASE' && !Object.hasOwn(raw, 'rewards')
+          ? { ...raw, rewards: inherited?.settings.rewards } : raw);
         const startsOn = text(input.startsOn);
         const endsOn = ['WEEKLY', 'DATED', 'PROMO'].includes(kind) ? text(input.endsOn) || null : null;
-        validateDates(kind, startsOn, endsOn, day);
+        validateDates(kind, startsOn, endsOn, day, true);
         await validateProducts(tx, settings, kind);
         const series =
           kind === 'LIMIT'
@@ -300,6 +323,39 @@ export async function changeRule(client: PrismaClient, actor: string, input: Inp
         return save(ruleView(row), '草稿已保存，当前规则不变。');
       }
       requireValue(prior);
+      if (action === 'HIDE') {
+        requireValue(prior.status === 'CANCELLED');
+        return { ruleId: prior.id, message: '已从列表移除。' };
+      }
+      if (action === 'NOW') {
+        requireValue(input.stamp === seriesStamp(rules, prior.series));
+        const pending = ruleStatus(prior, day) === '待生效';
+        requireValue(prior.status === 'DRAFT' || pending);
+        requireValue(!prior.endsOn || prior.endsOn >= day, m.expiredEnd);
+        validateDates(kind, day, prior.endsOn, day, true);
+        nameOf(kind, prior.name);
+        await validateProducts(tx, parseSettings(kind, prior.settings), kind);
+        let draft = prior;
+        if (pending) {
+          // Preserve the original appointment verbatim. On a conflict the
+          // operation savepoint rolls back cancellation and replacement together.
+          await tx.loyaltyRule.update({
+            where: { id: prior.id, status: 'PUBLISHED', revision: prior.revision },
+            data: { status: 'CANCELLED', revision: { increment: 1 } },
+          });
+          draft = ruleView(await tx.loyaltyRule.create({
+            data: { series: prior.series, kind, name: prior.name, settings: json(prior.settings),
+              basedOn: prior.id, startsOn: day, endsOn: prior.endsOn },
+          }));
+        }
+        const updated = await tx.loyaltyRule.update({
+          where: { id: draft.id, status: 'DRAFT', revision: draft.revision },
+          data: { status: 'PUBLISHED', startsOn: day, effectiveAt: new Date(), revision: { increment: 1 } },
+        });
+        await proposedCalendar(tx, rules.filter((r) => r.id !== prior.id), ruleView(updated));
+        const boundary = (await calendarTx(tx)).find((r) => r.id === updated.id);
+        return save(ruleView(updated, boundary), '已立刻生效。');
+      }
       const next = { ...prior };
       let message = '';
       if (action === 'DELETE') {
@@ -342,7 +398,7 @@ export async function changeRule(client: PrismaClient, actor: string, input: Inp
         },
       });
       const actual = updated.status === 'PUBLISHED' ? (await calendarTx(tx)).find((r) => r.id === prior.id) : null;
-      return save(ruleView(updated, actual?.lastDay), message);
+      return save(ruleView(updated, actual ?? undefined), message);
     },
   );
 }

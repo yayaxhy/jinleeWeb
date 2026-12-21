@@ -9,6 +9,6 @@ export function POST(request: Request) {
   return handlePointShopImageUpload(request, {
     session: getServerSession,
     isAdmin: canManagePointShop,
-    publicUrl: process.env.NEXT_PUBLIC_SITE_URL ?? process.env.NEXTAUTH_URL,
+    publicUrl: process.env.SITE_ORIGIN ?? process.env.NEXT_PUBLIC_SITE_URL ?? process.env.NEXTAUTH_URL,
   });
 }

@@ -5,7 +5,7 @@ import { parseCustomVoucherRule } from './custom-voucher';
 import { COUPON_VOUCHER_META, GIFT_NAME_BY_PRIZE_NAME } from './voucherCatalog';
 
 const D = Prisma.Decimal;
-type Listing = { id?: string } & Pick<
+type Listing = { id?: string; allowAllUsers?: boolean } & Pick<
   PointShopItem,
   'sku' | 'name' | 'createdAt' | 'deliveryType' | 'pointsCost' | 'couponType' | 'voucherRule'
 >;
@@ -116,7 +116,7 @@ export async function loadShopTermsTx(
                   'name', "itemName", 'quantity', quantity, 'held', "subsidyHold"::text))
                   FROM "PointShopGrant"
                   WHERE "dlmId"=${dlmId} AND "status"='ACTIVE' AND "deliveryStatus"='DELIVERED'
-                    AND "deliveryType"='COUPON'
+                    AND "deliveryType"='COUPON' AND NOT "budgetExempt"
                     AND ("expiresAt" IS NULL OR "expiresAt">statement_timestamp() AT TIME ZONE 'UTC')), '[]'::jsonb) AS vouchers
       FROM "LoyaltyProgram" WHERE id=1`,
     tx.gift.findMany({ where: { active: true, price: { gt: 0 } }, select: { GiftName: true, price: true } }),
@@ -197,15 +197,18 @@ export function quoteListing(item: Listing, terms: ShopTerms) {
     !Object.hasOwn(GIFT_NAME_BY_PRIZE_NAME, item.name.trim())
   )
     return null;
-  const hold = reserveCost(item, terms, true);
-  if (!hold) return null;
+  // An exemption changes the reservation, never the voucher's validity.
+  const cost = reserveCost(item, terms, true);
+  if (!cost) return null;
+  const budgetExempt = item.allowAllUsers === true;
+  const hold = budgetExempt ? new D(0) : cost;
   const intro =
     item.createdAt < terms.launchedAt && terms.now >= terms.launchedAt && terms.now < terms.introEndsAt;
   const promotion = item.id && terms.discounts?.get(item.id);
   const factor = D.min(intro ? 5 : 10, promotion || 10);
   const price = D.max('0.0001', item.pointsCost.mul(factor).div(10).toDecimalPlaces(4, D.ROUND_HALF_UP));
   const limit = (item.id && terms.limits?.get(item.id)) ?? 99;
-  return { hold, price, intro: intro && factor.eq(5), limit: Number(limit) };
+  return { hold, budgetExempt, price, intro: intro && factor.eq(5), limit: Number(limit) };
 }
 
 export function maxQuantity(remaining: Prisma.Decimal, hold: Prisma.Decimal) {

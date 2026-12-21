@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   cycles,
   dateText,
-  messages as m,
+  berlinTime,
+  rewardKeys,
+  rewardLabels,
   ruleStatus,
   seriesStamp,
   shiftDay,
@@ -14,7 +16,7 @@ import {
   type Rule,
   type RuleKind,
 } from '@/lib/loyalty-console';
-import { Dialog, Flag, Reason, Receipt, Stats, type Writer } from './common';
+import { Dialog, Flag, Receipt, Stats, type Writer } from './common';
 
 const isEvent = (kind: RuleKind) => kind === 'WEEKLY' || kind === 'DATED';
 const needsName = (kind: RuleKind) => isEvent(kind) || kind === 'PROMO';
@@ -25,8 +27,8 @@ const itemLabel = (config: Configuration, id: string) =>
 const dateRange = (r: Rule) =>
   !r.startsOn
     ? '—'
-    : (r.startsOn === '1970-01-01' ? '' : dateText(r.startsOn) + ' – ') +
-      (r.lastDay ? dateText(r.lastDay) : '长期有效');
+    : (r.startsOn === '1970-01-01' ? '' : (r.effectiveAt ? berlinTime(r.effectiveAt) : dateText(r.startsOn)) + ' – ') +
+      (r.supersededAt ? berlinTime(r.supersededAt) : r.lastDay ? dateText(r.lastDay) : '长期有效');
 function vipLabel(i: number) {
   return i === 0 ? '未达到 VIP' : `VIP ${i}`;
 }
@@ -39,6 +41,9 @@ function describe(r: Rule | undefined, config: Configuration): Record<string, st
   s.vip?.forEach((n, i) => {
     rows[vipLabel(i)] = n + '%';
   });
+  if (r.kind === 'BASE') {
+    for (const key of rewardKeys) rows[rewardLabels[key]] = s.rewards?.[key] === false ? '关闭' : '开启';
+  }
   if (s.ordinary) rows['普通礼物倍率'] = s.ordinary + ' 倍';
   if (s.regular) rows['平日专属打赏倍率'] = s.regular + ' 倍';
   if (s.percent != null) rows['个人返利比例'] = s.percent + '%';
@@ -53,9 +58,10 @@ function describe(r: Rule | undefined, config: Configuration): Record<string, st
   if (s.itemIds) rows['选择商品'] = s.itemIds.map((id) => itemLabel(config, id)).join('、');
   if (s.cycle) rows['限购周期'] = cycles[s.cycle];
   if (s.cap) rows['每人可兑件数'] = s.cap + ' 件';
-  rows['生效日期'] = r.startsOn === '1970-01-01' ? '—' : dateText(r.startsOn);
+  if (r.effectiveAt) rows['生效时间'] = berlinTime(r.effectiveAt);
+  else rows['生效日期'] = r.startsOn === '1970-01-01' ? '—' : dateText(r.startsOn);
   if (needsName(r.kind))
-    rows['结束日期'] = r.lastDay ? dateText(r.lastDay) : r.kind === 'WEEKLY' ? '长期有效' : '—';
+    rows['结束日期'] = r.supersededAt ? berlinTime(r.supersededAt) : r.lastDay ? dateText(r.lastDay) : r.kind === 'WEEKLY' ? '长期有效' : '—';
   return rows;
 }
 export function RuleDetails({ rule, config }: { rule: Rule; config: Configuration }) {
@@ -70,7 +76,7 @@ function previousVersion(config: Configuration, r: Rule) {
         other.startsOn <= r.startsOn &&
         other.id !== r.id,
     )
-    .sort((a, b) => b.startsOn.localeCompare(a.startsOn))[0];
+    .sort((a, b) => b.startsOn.localeCompare(a.startsOn) || (b.effectiveAt ?? '').localeCompare(a.effectiveAt ?? ''))[0];
 }
 function Diff({ rule, config }: { rule: Rule; config: Configuration }) {
   const old = previousVersion(config, rule);
@@ -111,7 +117,7 @@ function Diff({ rule, config }: { rule: Rule; config: Configuration }) {
     </div>
   );
 }
-type KindAction = 'EDIT' | 'NEW' | 'COPY' | 'VIEW' | 'DELETE' | 'RESTORE' | 'PUBLISH' | 'CANCEL' | 'STOP';
+type KindAction = 'EDIT' | 'NEW' | 'COPY' | 'VIEW' | 'DELETE' | 'RESTORE' | 'PUBLISH' | 'CANCEL' | 'STOP' | 'NOW' | 'HIDE';
 type Selection = { action: KindAction; rule?: Rule };
 type Props = { config: Configuration; kind: RuleKind; writer: Writer; go: (tab: number) => void };
 type EditProps = Props & { rule?: Rule; close: () => void };
@@ -148,6 +154,7 @@ function Num({
 function Editor({ config, kind: initial, rule, writer, close }: EditProps) {
   const draft = rule?.status === 'DRAFT';
   const s = rule?.settings ?? {};
+  const [rewards, setRewards] = useState(() => ({ ...s.rewards }));
   const [kind, setKind] = useState(rule?.kind ?? initial);
   const [selected, setSelected] = useState(s.itemIds ?? []);
   const [cycle, setCycle] = useState<Cycle>(s.cycle ?? 'NONE');
@@ -215,6 +222,7 @@ function Editor({ config, kind: initial, rule, writer, close }: EditProps) {
     const settings: Record<string, unknown> = {};
     if (kind === 'BASE') {
       settings.base = read('base');
+      settings.rewards = Object.fromEntries(rewardKeys.map((key) => [key, rewards[key] !== false]));
       settings.vip = [0, ...Array.from({ length: 12 }, (_, i) => read('vip' + (i + 1)))];
     }
     if (kind === 'GIFT') {
@@ -254,6 +262,18 @@ function Editor({ config, kind: initial, rule, writer, close }: EditProps) {
             <>
               <Num name="base" label="每元基础分" value={s.base} unit="分" />
               <p>每消费 1 元可获得的基础分，只用于点单和打赏。</p>
+              <h3>积分获取方式</h3>
+              <p>关闭后不再发放对应积分，重新开启后不补发。已获得的积分不受影响。</p>
+              <div className="lo-grid">
+                {rewardKeys.map((key) => (
+                  <label className="lo-choice lo-reward" key={key}>
+                    {rewardLabels[key]}
+                    <span aria-hidden="true">{rewards[key] === false ? '关闭' : '开启'}</span>
+                    <input type="checkbox" role="switch" checked={rewards[key] !== false}
+                      onChange={(e) => setRewards({ ...rewards, [key]: e.target.checked })} />
+                  </label>
+                ))}
+              </div>
               <h3>消费 VIP 加成</h3>
               <p>VIP 加成只按基础分计算，不跟活动一起翻倍。</p>
               <div className="lo-vip">
@@ -320,7 +340,7 @@ function Editor({ config, kind: initial, rule, writer, close }: EditProps) {
                 <Num name="order" label="达标后点单倍率" value={s.order ?? 20} unit="倍" />
                 <Num name="special" label="活动日专属打赏倍率" value={s.special ?? 25} unit="倍" />
               </div>
-              <p>门槛填 0 表示不设门槛。达标后，当天未用券的点单会补到活动倍率。</p>
+              <p>门槛填 0 表示不设门槛。当天实付继续累计，达标后，符合条件的未用券点单按各自的活动规则补分。</p>
               <p>点单和本人专属打赏的实付都计入门槛。用券后只发基础分和 VIP 加成。</p>
             </>
           )}
@@ -392,7 +412,7 @@ function Editor({ config, kind: initial, rule, writer, close }: EditProps) {
               <input
                 type="date"
                 value={from}
-                min={shiftDay(config.day, 1)}
+                min={config.day}
                 onChange={(e) => setFrom(e.target.value)}
               />
             </label>
@@ -410,7 +430,7 @@ function Editor({ config, kind: initial, rule, writer, close }: EditProps) {
             )}
           </div>
           <p>
-            最早可选柏林时间明天零点。{finite && '结束日期当天仍然有效。'}
+            选择今天可立刻生效，也可以预约以后的日期。{finite && '结束日期当天仍然有效。'}
             {kind === 'DATED' && '单日活动的开始和结束日期选同一天。'}
           </p>
         </fieldset>
@@ -442,13 +462,17 @@ function Editor({ config, kind: initial, rule, writer, close }: EditProps) {
 
 type ReviewProps = EditProps & { action: KindAction; rule: Rule };
 function Review({ config, rule, action, writer, close }: ReviewProps) {
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState('');
   const tomorrow = shiftDay(config.day, 1);
   const name = ruleTitle(rule);
-  const publish = action === 'PUBLISH';
+  const immediate = action === 'NOW';
+  const publish = action === 'PUBLISH' || immediate;
+  const preview = immediate ? { ...rule, startsOn: config.day, lastDay: rule.endsOn } : rule;
   const { heading, question, button } =
-    action === 'RESTORE'
+    action === 'HIDE'
+      ? { heading: '从列表移除', question: '确定从列表移除这项已取消的安排吗？操作记录会保留。', button: '确认移除' }
+      : immediate
+      ? { heading: '立刻生效', question: '确定让这项安排立刻生效吗？已结算的记录不变。', button: '确认立刻生效' }
+      : action === 'RESTORE'
       ? {
           heading: '恢复为草稿',
           question: `确认将版本 ${rule.id} 复制为新草稿吗？当前规则不会改变。`,
@@ -472,10 +496,6 @@ function Review({ config, rule, action, writer, close }: ReviewProps) {
                 }
               : { heading: '查看版本', question: '', button: '' };
   async function execute() {
-    if (action !== 'DELETE' && (!reason.trim() || Array.from(reason.trim()).length > 200)) {
-      setError(m.reason);
-      return;
-    }
     await writer.send(
       {
         action,
@@ -484,7 +504,6 @@ function Review({ config, rule, action, writer, close }: ReviewProps) {
         revision: rule.revision,
         stamp: seriesStamp(config.rules, rule.series),
         stopBefore: action === 'STOP' ? tomorrow : undefined,
-        reason: reason.trim(),
       },
       close,
     );
@@ -496,10 +515,11 @@ function Review({ config, rule, action, writer, close }: ReviewProps) {
         <Flag>{ruleStatus(rule, config.day)}</Flag>
         <span>版本号 {rule.id}</span>
       </div>
-      {publish ? <Diff rule={rule} config={config} /> : <RuleDetails rule={rule} config={config} />}
+      {publish ? <Diff rule={preview} config={config} /> : <RuleDetails rule={rule} config={config} />}
       {publish && (
         <>
-          <p>{dateText(rule.startsOn)} 零点生效</p>
+          {!immediate && <p>{dateText(rule.startsOn)} 零点生效</p>}
+          {immediate && rule.status === 'PUBLISHED' && <p>原预约将同时取消。</p>}
           {rule.endsOn && <p>{dateText(shiftDay(rule.endsOn, 1))} 零点恢复常规安排</p>}
           {rule.kind === 'RATE' && (
             <p className="lo-note">
@@ -514,20 +534,6 @@ function Review({ config, rule, action, writer, close }: ReviewProps) {
           <p>
             <strong>{question}</strong>
           </p>
-          {action !== 'DELETE' && (
-            <Reason
-              value={reason}
-              set={(value) => {
-                setReason(value);
-                setError('');
-              }}
-            />
-          )}
-          {error && (
-            <p role="alert" className="lo-error">
-              {error}
-            </p>
-          )}
           <Receipt writer={writer} />
           <div className="lo-row lo-end">
             <button type="button" onClick={close} disabled={writer.busy}>
@@ -578,6 +584,8 @@ function Current({
               <p>赠送余额支付的部分不计积分。</p>
             </div>
           </div>
+          <h3>积分获取方式</h3>
+          <Stats items={rewardKeys.map((key) => [rewardLabels[key], s.rewards?.[key] === false ? '关闭' : '开启'])} />
           <h3>消费 VIP 加成</h3>
           <p>VIP 加成只按基础分计算，不跟活动一起翻倍。</p>
           <dl className="lo-tiers">
@@ -688,7 +696,7 @@ export function RuleBoard(props: Props) {
             )}
           </div>
         </div>
-        {events && <p>指定日期的活动优先，同一天只用一套发分规则。</p>}
+        {events && <p>指定日期的活动优先。每笔消费按当时生效的规则发分。</p>}
         {!visible.length && <p>{events && !filter ? '暂无活动' : '没有符合条件的记录，请换个条件再试。'}</p>}
         {visible.map((r) => {
           const status = ruleStatus(r, config.day);
@@ -728,11 +736,15 @@ export function RuleBoard(props: Props) {
               <div className="lo-row lo-actions">
                 <button onClick={() => select('VIEW', r)}>查看版本</button>
                 {draft && <button onClick={() => select('EDIT', r)}>继续编辑</button>}
-                {draft && r.startsOn && (
+                {(draft || status === '待生效') && (
+                  <button className="lo-primary" onClick={() => select('NOW', r)}>立刻生效</button>
+                )}
+                {draft && r.startsOn > config.day && (
                   <button className="lo-primary" onClick={() => select('PUBLISH', r)}>
                     预约发布
                   </button>
                 )}
+                {status === '已取消' && <button onClick={() => select('HIDE', r)}>从列表移除</button>}
                 {status === '待生效' && <button onClick={() => select('CANCEL', r)}>取消安排</button>}
                 {current && (events || shop) && <button onClick={() => select('EDIT', r)}>编辑规则</button>}
                 {current && needsName(r.kind) && !r.stopBefore && (!r.lastDay || r.lastDay > config.day) && (

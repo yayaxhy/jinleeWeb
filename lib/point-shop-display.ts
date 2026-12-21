@@ -23,6 +23,13 @@ export function formatPointShopAmount(value: string | number): string {
   return fallback === '—' ? '0.00' : fallback;
 }
 
+/** Both the stock and the per-cart ceiling include units already in the cart. */
+export function pointShopQuantityLabel(maxQuantity: number, stock: number | null, inCart: number): string {
+  const cartRoom = Math.min(99, stock ?? 99) - inCart;
+  if (maxQuantity < cartRoom) return `限购 ${maxQuantity} 件`;
+  return stock === null ? '不限量' : `库存 ${stock}`;
+}
+
 /** Display-only arithmetic; checkout always uses the server's wallet checks. */
 export function pointShopShortfall(have: string, need: string): string | null {
   const owned = pointUnits(have);

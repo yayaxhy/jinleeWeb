@@ -2,6 +2,7 @@ import { FarmActionType, FarmSeedType, PeiwanStatus, Prisma } from '@prisma/clie
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { prisma } from '@/lib/prisma';
 import { applyFarmPointsTx, lockFarmWalletTx, planFarmConversion } from '@/lib/farm-wallet';
+import { rewardSwitchesTx } from '@/lib/loyalty-spend';
 import { syncOrderFundingTx } from '@/lib/order-funding';
 import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import {
@@ -35,6 +36,7 @@ const positiveDecimal = (value: string | number | Prisma.Decimal) => {
 };
 
 export type FarmDashboard = {
+  coinsToPointsEnabled: boolean;
   owner: {
     discordUserId: string;
     displayName: string;
@@ -211,6 +213,7 @@ function getGrowthStage(plot: {
 }
 
 function serializeDashboard(params: {
+  coinsToPointsEnabled: boolean;
   profile: FarmProfileWithRelations;
   owner: {
     discordUserId: string;
@@ -231,6 +234,7 @@ function serializeDashboard(params: {
   const ownerDisplayName = getOwnerDisplayName(owner);
 
   return {
+    coinsToPointsEnabled: params.coinsToPointsEnabled,
     owner: {
       discordUserId: owner.discordUserId,
       displayName: ownerDisplayName,
@@ -337,6 +341,7 @@ async function loadFarmDashboardTx(
   });
 
   return serializeDashboard({
+    coinsToPointsEnabled: self && (await rewardSwitchesTx(tx)).farm,
     profile: fullProfile,
     owner: {
       discordUserId: owner.discordUserId,
@@ -661,6 +666,7 @@ export async function exchangeCoinsToPoints(discordUserId: string, amount: strin
 
   return prisma.$transaction(async (tx) => {
     const identity = await lockFarmWalletTx(tx, discordUserId, expectedDlmId);
+    if (!(await rewardSwitchesTx(tx)).farm) throw new Error('金币兑换积分暂未开放。');
     const pointDelta = coinAmount.mul(COINS_TO_POINTS_RATE);
     if (pointDelta.decimalPlaces() > 4) throw new Error('请输入有效的金币数量');
     await ensureFarmProfileTx(tx, discordUserId);
