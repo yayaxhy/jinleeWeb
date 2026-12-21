@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { canManagePointShop } from '@/lib/admin';
 import { getServerSession } from '@/lib/session';
-import { LoyaltyWorkspace } from '@/components/admin/loyalty/Workspace';
+import { LoyaltyWorkspace } from '@/components/admin/loyalty/LoyaltyWorkspace';
 import './loyalty.css';
 
 export const metadata = { title: '积分运营' };
