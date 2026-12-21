@@ -47,16 +47,6 @@ export async function GET(request: Request) {
       sourceDlmId: currentDiscordUser.dlmId,
       targetWechatDlmId: tokenPayload.dlmId,
       discordUserId: currentDiscordUser.discordUserId,
-      discordDisplayName:
-        currentDiscordUser.dlmUser.discordDisplayName ??
-        currentDiscordUser.dlmUser.member?.serverDisplayName ??
-        session.username,
-      discordAvatarUrl: currentDiscordUser.dlmUser.discordAvatarUrl ?? null,
-      discordProfile: {
-        username: session.username,
-        discriminator: session.discriminator ?? null,
-        avatar: session.avatar ?? null,
-      },
     });
 
     return NextResponse.redirect(buildResultUrl(origin, 'success'), { status: 302 });

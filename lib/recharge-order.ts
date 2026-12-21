@@ -167,30 +167,20 @@ export const settleRechargeOrderPayment = async (
 
     applied = true;
 
-    const owner = await lockDlmWalletForUpdateTx(tx, { dlmId: orderDlmId }, { allowMissingMember: true });
+    // Payment callbacks may arrive after a rebind. Credit only the order's
+    // locked DLM successor. The callback cannot create or attach a profile.
+    const owner = await lockDlmWalletForUpdateTx(tx, { dlmId: orderDlmId });
     const currentDlmId = owner.dlmId;
-    const currentMemberKey = owner.memberKey;
-
-    if (currentMemberKey) {
-      await tx.member.upsert({
-        where: { discordUserId: currentMemberKey },
-        create: {
-          discordUserId: currentMemberKey,
-          recharge: 0,
-          totalBalance: 0,
-        },
-        update: {},
-      });
-    }
+    const currentDiscordId = owner.discordId;
 
     const walletBefore = await getDlmWalletSnapshotTx(tx, {
       dlmId: currentDlmId,
-      discordUserId: currentMemberKey,
+      discordUserId: currentDiscordId,
     });
 
     const walletAfter = await applyDlmWalletDeltaTx(tx, {
       dlmId: currentDlmId,
-      discordUserId: currentMemberKey,
+      discordUserId: currentDiscordId,
       rechargeDelta: normalizedAmount,
       totalBalanceDelta: normalizedAmount,
     });
@@ -198,14 +188,14 @@ export const settleRechargeOrderPayment = async (
     await tx.recharge.create({
       data: {
         amount: normalizedAmount,
-        toWhom: currentMemberKey,
+        toWhom: currentDiscordId,
         dlmId: currentDlmId,
         fromWhom: sourceReference,
       },
     });
 
     await recordWalletTransaction(tx, {
-        discordId: currentMemberKey,
+        discordId: currentDiscordId,
         dlmId: currentDlmId,
         thirdPartydiscordId: sourceReference,
         balanceBefore: new Prisma.Decimal(walletBefore.totalBalance),

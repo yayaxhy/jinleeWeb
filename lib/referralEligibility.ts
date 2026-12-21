@@ -18,9 +18,9 @@ export async function checkReferralInviteeEligibility(
   type: ReferralType,
 ): Promise<ReferralInviteeEligibility | null> {
   const member = await prisma.member.findUnique({
-    where: { discordUserId: inviteeId },
+    where: { discordUserId: inviteeId, dlmUser: { discordUserId: inviteeId } },
     select: {
-      totalSpent: true,
+      dlmUser: { select: { totalSpent: true } },
       peiwan: {
         select: { totalEarn: true },
       },
@@ -29,7 +29,7 @@ export async function checkReferralInviteeEligibility(
 
   if (!member) return null;
 
-  const totalSpent = new Prisma.Decimal(member.totalSpent ?? 0);
+  const totalSpent = new Prisma.Decimal(member.dlmUser.totalSpent);
   const totalEarn = new Prisma.Decimal(member.peiwan?.totalEarn ?? 0);
   const checkedField = type === ReferralType.PEIWAN ? 'totalEarn' : 'totalSpent';
   const checkedValue = checkedField === 'totalEarn' ? totalEarn : totalSpent;

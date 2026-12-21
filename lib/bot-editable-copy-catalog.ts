@@ -3,6 +3,137 @@ import type { EditableCopyEntry } from './editable-copy-contract';
 /** Explicit outgoing display copy. Never use these keys as business identifiers. */
 export const BOT_COPY_CATALOG: readonly EditableCopyEntry[] = [
   {
+    "key": "bot.commands.loyaltyPoints.adminOnly",
+    "group": "积分、券与权益",
+    "label": "请到后台的“积分运营”里打开“用户积分管理”调整积分。这次没有改动积分。",
+    "defaultText": "请到后台的“积分运营”里打开“用户积分管理”调整积分。这次没有改动积分。",
+    "variables": [],
+    "requiredVariables": [],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/commands/loyaltyPoints.ts"
+  },
+  {
+    "key": "bot.loyalty.order",
+    "group": "派单与订单",
+    "label": "本笔点单获得 {points} 分",
+    "defaultText": "本笔点单获得 {points} 分",
+    "variables": [
+      "points"
+    ],
+    "requiredVariables": [
+      "points"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "key": "bot.loyalty.gift",
+    "group": "积分、券与权益",
+    "label": "本笔打赏获得 {points} 分",
+    "defaultText": "本笔打赏获得 {points} 分",
+    "variables": [
+      "points"
+    ],
+    "requiredVariables": [
+      "points"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "key": "bot.loyalty.vip",
+    "group": "积分、券与权益",
+    "label": "其中 VIP 加成 {points} 分",
+    "defaultText": "其中 VIP 加成 {points} 分",
+    "variables": [
+      "points"
+    ],
+    "requiredVariables": [
+      "points"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "key": "bot.loyalty.catchUp",
+    "group": "积分、券与权益",
+    "label": "此前订单补发 {points} 分",
+    "defaultText": "此前订单补发 {points} 分",
+    "variables": [
+      "points"
+    ],
+    "requiredVariables": [
+      "points"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "key": "bot.loyalty.increase",
+    "group": "积分、券与权益",
+    "label": "本次共增加 {points} 分",
+    "defaultText": "本次共增加 {points} 分",
+    "variables": [
+      "points"
+    ],
+    "requiredVariables": [
+      "points"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "key": "bot.loyalty.total",
+    "group": "积分、券与权益",
+    "label": "当前积分 {points} 分",
+    "defaultText": "当前积分 {points} 分",
+    "variables": [
+      "points"
+    ],
+    "requiredVariables": [
+      "points"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "key": "bot.loyalty.spendBonus",
+    "group": "积分、券与权益",
+    "label": "点单和打赏积分加成 +{rate}%",
+    "defaultText": "点单和打赏积分加成 +{rate}%",
+    "variables": [
+      "rate"
+    ],
+    "requiredVariables": [
+      "rate"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/services/vipBenefitService.ts"
+  },
+  {
+    "key": "bot.loyalty.otherBonus",
+    "group": "积分、券与权益",
+    "label": "语音等原有项目的积分加成 +{rate}%",
+    "defaultText": "语音等原有项目的积分加成 +{rate}%",
+    "variables": [
+      "rate"
+    ],
+    "requiredVariables": [
+      "rate"
+    ],
+    "maxLength": 180,
+    "singleLine": true,
+    "source": "src/services/vipBenefitService.ts"
+  },
+  {
     "key": "bot.services.recruitmentApplicationService.3432eb27f",
     "group": "名片、资料与入职",
     "label": "公会昵称",

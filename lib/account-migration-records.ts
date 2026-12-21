@@ -17,7 +17,10 @@ export const migrationDelegate = (tx: Prisma.TransactionClient, model: string) =
   if (!delegate) throw new Error(`migration_model_unavailable:${model}`);
   return delegate;
 };
-export const migrationJson = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
+// Preserve BigInt ledger ids as strings in JSON. Live Prisma keys stay BigInt.
+const stringifyMigration = (value: unknown) =>
+  JSON.stringify(value, (_, field) => typeof field === 'bigint' ? field.toString() : field);
+export const migrationJson = (value: unknown): Prisma.InputJsonValue => JSON.parse(stringifyMigration(value));
 export const migrationModels = Prisma.dmmf.datamodel.models;
 export const migrationModel = (name: string) => {
   const model = migrationModels.find(entry => entry.name === name);
@@ -44,7 +47,7 @@ export async function migrationConflict(tx: Prisma.TransactionClient, model: str
   for (const fields of migrationUniqueKeys(model)) {
     if (!fields.some(field => Object.hasOwn(patch, field)) || fields.some(field => next[field] == null)) continue;
     const found = await migrationDelegate(tx, model).findFirst({ where: Object.fromEntries(fields.map(field => [field, next[field]])) });
-    if (found && JSON.stringify(migrationRowKey(model, found)) !== JSON.stringify(migrationRowKey(model, row))) return found;
+    if (found && stringifyMigration(migrationRowKey(model, found)) !== stringifyMigration(migrationRowKey(model, row))) return found;
   }
   return null;
 }
@@ -55,7 +58,7 @@ export type MigrationArchiveContext = {
   archived: Set<string>;
 };
 export async function archiveMigrationRow(context: MigrationArchiveContext, model: string, row: MigrationRow, disposition: string) {
-  const recordKey = JSON.stringify(migrationRowKey(model, row));
+  const recordKey = stringifyMigration(migrationRowKey(model, row));
   const token = `${model}:${recordKey}`;
   if (context.archived.has(token)) return;
   await migrationDelegate(context.tx, 'AccountMigrationArchive').create({ data: {
@@ -78,7 +81,7 @@ export async function deleteArchivedMigrationRow(context: MigrationArchiveContex
 /** Explicit incompatible activity only. Archive the entire dependent tree before
  * deleting anything; no FK cascade is used as an implicit data-loss policy. */
 export async function archiveMigrationTree(context: MigrationArchiveContext, model: string, row: MigrationRow, reason: string, visiting = new Set<string>()) {
-  const recordKey = JSON.stringify(migrationRowKey(model, row));
+  const recordKey = stringifyMigration(migrationRowKey(model, row));
   const token = `${model}:${recordKey}`;
   if (visiting.has(token)) throw new Error(`migration_relation_cycle:${model}`);
   visiting.add(token);
@@ -99,6 +102,7 @@ export async function archiveMigrationTree(context: MigrationArchiveContext, mod
 // payment metadata, message plans, identity snapshots, actor ids and original
 // IndividualTransaction.discordId are deliberately absent.
 export const migrationExtraOwnerFields: Record<string, { dlm?: string[]; member?: string[]; peiwan?: string[] }> = {
+  LoyaltySpend: { dlm: ['dlmId'] }, LoyaltyLedger: { dlm: ['dlmId'] },
   Coupon: { member: ['discordId'] }, Withdraw: { member: ['discordId'] }, Recharge: { member: ['toWhom'] },
   FarmPlot: { member: ['discordUserId'] }, FarmActionLog: { member: ['discordUserId'] },
   FarmVisit: { member: ['viewerDiscordId', 'targetDiscordId'] },
@@ -109,7 +113,7 @@ export const migrationExtraOwnerFields: Record<string, { dlm?: string[]; member?
   BossChannelBinding: { member: ['ownerId'] },
   PeiwanDeletion: { member: ['discordUserId'], peiwan: ['peiwanId'] },
   PeiwanGameProfile: { member: ['discordUserId'] },
-  RedEnvelope: { member: ['creatorId'] }, RedEnvelopeClaim: { dlm: ['claimerDlmId'], member: ['claimerDiscordId'] },
+  RedEnvelope: { dlm: ['creatorDlmId'], member: ['creatorId'] }, RedEnvelopeClaim: { dlm: ['claimerDlmId'], member: ['claimerDiscordId'] },
   GuildJoinRecord: { member: ['userId'] },
   PeiwanReview: { peiwan: ['peiwanId'] },
   BlockStackGame: { member: ['creatorId', 'collapseRewardUserId'] },

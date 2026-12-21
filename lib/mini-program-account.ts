@@ -28,18 +28,18 @@ const availabilityByInput: Record<string, MiniAvailabilityStatus> = {
 };
 
 function displayName(user: {
-  dlmId?: string | null;
+  discordUserId: string | null;
   discordDisplayName?: string | null;
   wechatDisplayName?: string | null;
   member?: { serverDisplayName?: string | null } | null;
 } | null | undefined) {
-  return user?.discordDisplayName || user?.member?.serverDisplayName || user?.wechatDisplayName || '用户';
+  return (user?.discordUserId && (user.member?.serverDisplayName || user.discordDisplayName)) || user?.wechatDisplayName || '用户';
 }
 
 async function hasRunningWorkerOrder(currentUser: CurrentDlmUser) {
   if (!currentUser.discordUserId) return false;
   return Boolean(await prisma.order.findFirst({
-    where: { workerId: currentUser.discordUserId, status: OrderStatus.RUNNING, createdAt: newEntityOnlyTime() },
+    where: { workerId: currentUser.discordUserId, worker: { dlmId: currentUser.dlmId }, status: OrderStatus.RUNNING, createdAt: newEntityOnlyTime() },
     select: { id: true },
   }));
 }
@@ -73,13 +73,13 @@ export async function setMiniAvailability(currentUser: CurrentDlmUser, rawStatus
 
   await prisma.$transaction(async (tx) => {
     await tx.dlmUser.update({
-      where: { dlmId: currentUser.dlmId },
+      where: { dlmId: currentUser.dlmId, AND: { discordUserId: currentUser.discordUserId } },
       data: { miniAvailability: normalized, miniAvailabilitySetAt: new Date() },
     });
 
     if (currentUser.discordUserId && currentUser.dlmUser.member?.status === 'PEIWAN') {
       await tx.pEIWAN.updateMany({
-        where: { discordUserId: currentUser.discordUserId },
+        where: { discordUserId: currentUser.discordUserId, member: { dlmId: currentUser.dlmId } },
         data: { status: normalized === MiniAvailabilityStatus.AVAILABLE && !forcedBusy ? PeiwanStatus.free : PeiwanStatus.busy },
       });
     }
@@ -98,15 +98,43 @@ export async function setMiniAvailability(currentUser: CurrentDlmUser, rawStatus
   } as const;
 }
 
-function serializeOrder(order: Prisma.OrderGetPayload<{
-  include: {
-    hostDlmUser: { include: { member: true } };
-    worker: true;
-    peiwan: true;
+const orderProfiles = {
+  hostDlmUser: { select: {
+    discordUserId: true, discordDisplayName: true, wechatDisplayName: true,
+    member: { select: { serverDisplayName: true } },
+  } },
+  host: { select: { dlmId: true, serverDisplayName: true } },
+  worker: { select: { dlmId: true, serverDisplayName: true } },
+  peiwan: { select: { serverDisplayName: true } },
+} satisfies Prisma.OrderInclude;
+
+// Orders without hostDlmId predate the DLM link. An existing DLM owner always
+// wins over the old Discord key, including after a change of login.
+function participantFilters(currentUser: CurrentDlmUser): Prisma.OrderWhereInput[] {
+  const filters: Prisma.OrderWhereInput[] = [{ hostDlmId: currentUser.dlmId }];
+  if (currentUser.discordUserId) {
+    filters.push(
+      { hostDlmId: null, hostId: currentUser.discordUserId, host: { dlmId: currentUser.dlmId } },
+      { workerId: currentUser.discordUserId, worker: { dlmId: currentUser.dlmId } },
+    );
+  }
+  return filters;
+}
+
+function orderParticipants(
+  order: { hostDlmId: string | null; hostId: string | null; host: { dlmId: string } | null;
+    workerId: string; worker: { dlmId: string } },
+  { dlmId, discordUserId }: CurrentDlmUser,
+) {
+  return {
+    isHost: order.hostDlmId === dlmId ||
+      Boolean(!order.hostDlmId && discordUserId && order.hostId === discordUserId && order.host?.dlmId === dlmId),
+    isWorker: Boolean(discordUserId && order.workerId === discordUserId && order.worker.dlmId === dlmId),
   };
-}>, currentUser: CurrentDlmUser) {
-  const isHost = order.hostDlmId === currentUser.dlmId || Boolean(currentUser.discordUserId && order.hostId === currentUser.discordUserId);
-  const isWorker = Boolean(currentUser.discordUserId && order.workerId === currentUser.discordUserId);
+}
+
+function serializeOrder(order: Prisma.OrderGetPayload<{include: typeof orderProfiles}>, currentUser: CurrentDlmUser) {
+  const { isHost, isWorker } = orderParticipants(order, currentUser);
   const actions: string[] = [];
 
   if (isWorker && order.status === OrderStatus.PENDING) actions.push('accept', 'decline');
@@ -120,8 +148,8 @@ function serializeOrder(order: Prisma.OrderGetPayload<{
     role: isHost ? '老板' : '陪玩',
     mode: order.mode,
     counterpartName: isHost
-      ? order.peiwan.serverDisplayName || order.worker.serverDisplayName || `陪玩 #${order.peiwanId}`
-      : displayName(order.hostDlmUser),
+      ? order.worker.serverDisplayName || order.peiwan.serverDisplayName || `陪玩 #${order.peiwanId}`
+      : displayName(order.hostDlmId ? order.hostDlmUser : { discordUserId: order.hostId, member: order.host }),
     peiwanId: order.peiwanId,
     quotationCode: order.quotationCode,
     unitPrice: order.unitPrice.toString(),
@@ -135,18 +163,9 @@ function serializeOrder(order: Prisma.OrderGetPayload<{
 }
 
 export async function listMiniOrders(currentUser: CurrentDlmUser) {
-  const participantWhere: Prisma.OrderWhereInput[] = [{ hostDlmId: currentUser.dlmId }];
-  if (currentUser.discordUserId) {
-    participantWhere.push({ hostId: currentUser.discordUserId }, { workerId: currentUser.discordUserId });
-  }
-
   const rows = await prisma.order.findMany({
-    where: { OR: participantWhere, createdAt: newEntityOnlyTime() },
-    include: {
-      hostDlmUser: { include: { member: true } },
-      worker: true,
-      peiwan: true,
-    },
+    where: { OR: participantFilters(currentUser), createdAt: newEntityOnlyTime() },
+    include: orderProfiles,
     orderBy: { createdAt: 'desc' },
     take: ORDER_TAKE_LIMIT,
   });
@@ -173,15 +192,15 @@ export async function performMiniOrderAction(
       workerId: true,
       status: true,
       createdAt: true,
-      worker: { select: { dlmUser: { select: { dlmId: true } } } },
+      worker: { select: { dlmId: true } },
+      host: { select: { dlmId: true } },
     },
   });
   if (!order || order.createdAt.getTime() <= NEW_ENTITY_OPERATIONS_STARTED_AT.getTime()) {
     return { ok: false, status: 404, error: 'order_not_found' } as const;
   }
 
-  const isHost = order.hostDlmId === currentUser.dlmId || Boolean(currentUser.discordUserId && order.hostId === currentUser.discordUserId);
-  const isWorker = Boolean(currentUser.discordUserId && order.workerId === currentUser.discordUserId);
+  const { isHost, isWorker } = orderParticipants(order, currentUser);
   const requiresWorker = normalizedAction === 'accept' || normalizedAction === 'decline';
   const requiresHost = normalizedAction === 'cancel';
   if ((requiresWorker && !isWorker) || (requiresHost && !isHost) || (!requiresWorker && !requiresHost && !isHost && !isWorker)) {
@@ -206,7 +225,7 @@ export async function performMiniOrderAction(
       : `订单 #${order.displayNo} 已结束，结算结果已写入账户流水。`;
   await Promise.allSettled([
     notifyMiniProgramUser(order.hostDlmId, 'critical', `订单 #${order.displayNo}`, notificationText, 'pages/my-orders/index'),
-    notifyMiniProgramUser(order.worker.dlmUser?.dlmId, 'critical', `订单 #${order.displayNo}`, notificationText, 'pages/my-orders/index'),
+    notifyMiniProgramUser(order.worker.dlmId, 'critical', `订单 #${order.displayNo}`, notificationText, 'pages/my-orders/index'),
   ]);
   return { ok: true, order: result.order } as const;
 }
@@ -214,12 +233,8 @@ export async function performMiniOrderAction(
 export async function listMiniTransactions(currentUser: CurrentDlmUser) {
   const rows = await prisma.individualTransaction.findMany({
     where: {
-      AND: [
-        currentUser.discordUserId
-          ? { OR: [{ dlmId: currentUser.dlmId }, { discordId: currentUser.discordUserId }] }
-          : { dlmId: currentUser.dlmId },
-        { timeCreatedAt: newEntityOnlyTime() },
-      ],
+      dlmId: currentUser.dlmId,
+      timeCreatedAt: newEntityOnlyTime(),
     },
     orderBy: { timeCreatedAt: 'desc' },
     take: TRANSACTION_TAKE_LIMIT,
@@ -250,7 +265,7 @@ export async function getOwnPeiwanCard(currentUser: CurrentDlmUser) {
   if (!currentUser.discordUserId) return { exists: false, reason: 'discord_not_bound' };
 
   const row = await prisma.pEIWAN.findUnique({
-    where: { discordUserId: currentUser.discordUserId },
+    where: { discordUserId: currentUser.discordUserId, member: { dlmId: currentUser.dlmId } },
     include: { gameProfiles: true },
   });
   if (!row) return { exists: false, reason: 'peiwan_profile_missing' };
@@ -260,7 +275,7 @@ export async function getOwnPeiwanCard(currentUser: CurrentDlmUser) {
     exists: true,
     approved: !deleted,
     id: row.PEIWANID,
-    name: row.serverDisplayName,
+    name: currentUser.dlmUser.member?.serverDisplayName ?? row.serverDisplayName,
     status: row.status === PeiwanStatus.free ? '可接' : '忙碌',
     sex: row.sex,
     type: row.type,
@@ -278,7 +293,7 @@ export async function getHomePendingTask(currentUser: CurrentDlmUser) {
   const copy = await getSiteCopy();
   if (currentUser.discordUserId) {
     const pendingWorkerOrder = await prisma.order.findFirst({
-      where: { workerId: currentUser.discordUserId, status: OrderStatus.PENDING, createdAt: newEntityOnlyTime() },
+      where: { workerId: currentUser.discordUserId, worker: { dlmId: currentUser.dlmId }, status: OrderStatus.PENDING, createdAt: newEntityOnlyTime() },
       orderBy: { createdAt: 'asc' },
       select: { id: true, displayNo: true },
     });
@@ -297,10 +312,7 @@ export async function getHomePendingTask(currentUser: CurrentDlmUser) {
     where: {
       status: OrderStatus.RUNNING,
       createdAt: newEntityOnlyTime(),
-      OR: [
-        { hostDlmId: currentUser.dlmId },
-        ...(currentUser.discordUserId ? [{ hostId: currentUser.discordUserId }, { workerId: currentUser.discordUserId }] : []),
-      ],
+      OR: participantFilters(currentUser),
     },
     orderBy: { acceptedAt: 'asc' },
     select: { displayNo: true },

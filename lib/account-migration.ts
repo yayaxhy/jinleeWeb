@@ -28,6 +28,7 @@ export type AccountMigrationExecuteInput = AccountMigrationInput & { requestId: 
 export class AccountMigrationError extends Error {
   constructor(message: string, readonly code = 'migration_conflict', readonly status = 409) { super(message); this.name = 'AccountMigrationError'; }
 }
+export const migrationActiveBusinessError = () => new AccountMigrationError('迁移前提不满足：仍有待接／运行订单、开放派单或试音，请结束原业务后重新预览', 'migration_active_business');
 function fail(message: string, code?: string): never { throw new AccountMigrationError(message, code); }
 const text = (value: unknown) => typeof value === 'string' ? value : null;
 const number = (value: unknown) => typeof value === 'number' ? value : null;
@@ -61,7 +62,8 @@ async function loadState(tx: Prisma.TransactionClient, input: AccountMigrationIn
   const memberIds = [sourceKey, targetKey].filter((value): value is string => !!value);
   const members = memberIds.length ? await db(tx, 'Member').findMany({ where: { discordUserId: { in: memberIds } } }) : [];
   const sourceMember = one(members, 'discordUserId', sourceKey), targetMember = one(members, 'discordUserId', targetKey);
-  if ((sourceKey && !sourceMember) || (targetKey && !targetMember)) fail('账户钱包缺失，请先核实账户数据');
+  if ((sourceKey && sourceMember?.dlmId !== source.dlmId) || (targetKey && targetMember?.dlmId !== target.dlmId) ||
+      (sourceDetached && source.discordUserId) || (targetDetached && target.discordUserId)) fail('账户钱包缺失，请先核实账户数据');
   if (sourceKey && !targetKey) fail('接收账户需要先完成 Discord 身份验证或解绑保管登记');
   const profiles = memberIds.length ? await db(tx, 'PEIWAN').findMany({ where: { discordUserId: { in: memberIds } } }) : [];
   const sourcePeiwan = one(profiles, 'discordUserId', sourceKey), targetPeiwan = one(profiles, 'discordUserId', targetKey);
@@ -97,11 +99,8 @@ function assertState(input: AccountMigrationInput, state: State, now: Date) {
   if (!state.sourceDetached && state.sourceDiscord && (isBackofficeDiscordId(state.sourceDiscord) || canViewStripePricing(state.sourceDiscord))) fail('旧账号仍在网站管理权限名单中，请先由有权管理员完成权限交接', 'migration_privileged_source');
   if (input.expectedSourceSessionVersion !== undefined && state.source.sessionVersion !== input.expectedSourceSessionVersion ||
       input.expectedTargetSessionVersion !== undefined && state.target.sessionVersion !== input.expectedTargetSessionVersion) fail('登录身份已变化，请重新验证', 'migration_session_changed');
-  for (const [user, member] of [[state.source, state.sourceMember], [state.target, state.targetMember]] as const) {
-    if (!dec(user.income).add(dec(user.recharge)).eq(dec(user.totalBalance))) fail('账户分项余额与总余额不一致，请先核实');
-    if (member && !(user.dlmId === state.source.dlmId ? state.sourceDetached : state.targetDetached)) for (const field of ['income', 'recharge', 'totalBalance', 'totalSpent']) {
-      if (!dec(user[field]).eq(dec(member[field]))) fail('网站与 Discord 钱包金额不一致，请先核实');
-    }
+  for (const user of [state.source, state.target]) {
+    if (!dec(user.income).add(dec(user.bonusBalance)).add(dec(user.recharge)).eq(dec(user.totalBalance))) fail('账户分项余额与总余额不一致，请先核实');
   }
   for (const model of ['ManualQuotaBatch', 'ManualQuotaRestoration']) for (const row of state.rows[model] ?? []) {
     if (!['flow', 'spend'].includes(String(row.kind)) || dec(row.remainingExtra).lt(0)) fail('双倍额度批次异常，请先核实');
@@ -111,7 +110,7 @@ function assertState(input: AccountMigrationInput, state: State, now: Date) {
       (state.rows.DispatchRequest ?? []).some(row => row.status === 'OPEN' &&
         (!(row.expiresAt instanceof Date) || !Number.isFinite(row.expiresAt.getTime()) || row.expiresAt > now)) ||
       (state.rows.AuditionInvite ?? []).some(row => ['PENDING', 'ACCEPTED'].includes(String(row.status))) ||
-      (state.rows.WorkerLock ?? []).some(row => ids.has(String(row.workerId)))) fail('迁移前提不满足：仍有待接／运行订单、开放派单或试音，请结束原业务后重新预览', 'migration_active_business');
+      (state.rows.WorkerLock ?? []).some(row => ids.has(String(row.workerId)))) throw migrationActiveBusinessError();
   // Internal Bot preflight verifies guild authorization and role snapshots. A
   // missing snapshot cannot be replaced with caller-selected role IDs in a route.
   for (const key of ['sourceRoleIds', 'targetRoleIds', 'gameRoleIds', 'reminderRoleIds'] as const) {
@@ -120,15 +119,15 @@ function assertState(input: AccountMigrationInput, state: State, now: Date) {
 }
 
 function wallet(state: State) {
-  return Object.fromEntries(['totalBalance', 'income', 'recharge', 'totalSpent', 'loyaltyPoints'].map(field => [field, migrationSum(state.source[field], state.target[field])])) as Record<string, Prisma.Decimal>;
+  return Object.fromEntries(['totalBalance', 'income', 'bonusBalance', 'recharge', 'totalSpent', 'loyaltyPoints'].map(field => [field, migrationSum(state.source[field], state.target[field])])) as Record<string, Prisma.Decimal>;
 }
 function summary(state: State, source: boolean) {
   const account = source ? state.source : state.target;
   const member = source ? state.sourceMember : state.targetMember;
   const peiwan = source ? state.sourcePeiwan : state.targetPeiwan;
   return { dlmId: account.dlmId, discordId: source ? state.sourceDiscord : state.targetDiscord,
-    displayName: member?.serverDisplayName ?? account.wechatDisplayName ?? account.dlmId,
-    wallet: Object.fromEntries(['totalBalance', 'income', 'recharge', 'totalSpent', 'loyaltyPoints'].map(field => [field, dec(account[field]).toString()])),
+    displayName: member?.serverDisplayName ?? account.discordDisplayName ?? account.wechatDisplayName ?? account.dlmId,
+    wallet: Object.fromEntries(['totalBalance', 'income', 'bonusBalance', 'recharge', 'totalSpent', 'loyaltyPoints'].map(field => [field, dec(account[field]).toString()])),
     peiwanId: peiwan?.PEIWANID ?? null };
 }
 function projection(state: State, now: Date) {
@@ -138,7 +137,7 @@ function projection(state: State, now: Date) {
   const inherited = latestMigrationExpiry(now, sourceAuto?.activeUntil, targetAuto?.activeUntil);
   const commissionRate = inherited && base.lt('0.91') ? dec('0.91') : base;
   const member = { ...state.targetMember, discordUserId: state.targetKey, baseCommissionRate: base, commissionRate };
-  const peiwan = mergeMigrationPeiwan(state.sourcePeiwan, state.targetPeiwan, member, totals.totalBalance);
+  const peiwan = mergeMigrationPeiwan(state.sourcePeiwan, state.targetPeiwan, member);
   const vipLevel = getHighestVipLevelByTotalSpent(totals.totalSpent.toString());
   const beforeLevel = Math.max(getHighestVipLevelByTotalSpent(dec(state.source.totalSpent).toString()), getHighestVipLevelByTotalSpent(dec(state.target.totalSpent).toString()));
   const suppressedVipLevels = Array.from({ length: Math.max(0, vipLevel - beforeLevel) }, (_, i) => beforeLevel + i + 1);
@@ -241,7 +240,10 @@ async function mergeRights(context: MigrationArchiveContext, state: State, plan:
     dlmId: state.target.dlmId,
     ...Object.fromEntries(['account1', 'account2', 'account3'].map(field => [field, preferMigrationTarget(sourceWithdrawal?.[field], targetWithdrawal?.[field]) ?? null])),
   });
-  await mergeSimpleSingleton(context, state, 'LoyaltyPoint', 'discordUserId', { dlmId: state.target.dlmId, points: plan.totals.loyaltyPoints });
+  // Legacy amounts remain in the opening archive. Move only the historical link.
+  if (ownerPair(state, 'LoyaltyPoint', 'discordUserId').some(Boolean)) {
+    await mergeSimpleSingleton(context, state, 'LoyaltyPoint', 'discordUserId', { dlmId: state.target.dlmId });
+  }
 }
 
 async function mergePairs(context: MigrationArchiveContext, state: State, model: 'HeartCounter' | 'Blacklist') {
@@ -280,7 +282,7 @@ async function endReferralRelationships(context: MigrationArchiveContext, state:
   return carry;
 }
 
-async function mergeConversations(context: MigrationArchiveContext, state: State) {
+async function mergeConversations(context: MigrationArchiveContext, state: Pick<State, 'rows' | 'source' | 'target'>) {
   for (const row of state.rows.MiniConversation ?? []) {
     if (row.userAId !== state.source.dlmId && row.userBId !== state.source.dlmId) continue;
     const a = row.userAId === state.source.dlmId ? state.target.dlmId : row.userAId;
@@ -332,11 +334,11 @@ async function mergeDuplicate(context: MigrationArchiveContext, model: string, r
   } else if (model === 'DispatchCandidate') {
     for (const order of await db(tx, 'Order').findMany({ where: { dispatchCandidateId: row.id } })) await updateMigrationRow(context, 'Order', order, { dispatchCandidateId: duplicate.id });
   } else if (model === 'DailySnapshot') {
-    const sums = Object.fromEntries(['totalBalance', 'income', 'recharge', 'totalEarn', 'totalSpent'].filter(field => Object.hasOwn(row, field)).map(field => [field, migrationSum(row[field], duplicate[field])]));
+    const sums = Object.fromEntries(['totalBalance', 'income', 'bonusBalance', 'recharge', 'totalEarn', 'totalSpent'].filter(field => Object.hasOwn(row, field)).map(field => [field, migrationSum(row[field], duplicate[field])]));
     if (Object.keys(sums).length) await updateMigrationRow(context, model, duplicate, sums);
   } else if (model === 'FarmVisit') {
     await updateMigrationRow(context, model, duplicate, { visitCount: Number(row.visitCount) + Number(duplicate.visitCount) });
-  } else if (['PeiwanGiftUnlock', 'PeiwanGiftRewardClaim', 'OpeningBenefitClaim', 'RedEnvelopeClaim', 'GuildJoinRecord',
+  } else if (['GiftLoyaltyOwner', 'PeiwanGiftUnlock', 'PeiwanGiftRewardClaim', 'OpeningBenefitClaim', 'RedEnvelopeClaim', 'GuildJoinRecord',
     'InviteLinkUsage', 'FarmPlotHelp', 'PeiwanGameProfile', 'PeiwanDeletion', 'OrderRequestClick'].includes(model)) {
     // Duplicate entitlement stays claimed. Original evidence, including every
     // issued voucher ID/claim amount, is retained separately; never reissue.
@@ -345,6 +347,32 @@ async function mergeDuplicate(context: MigrationArchiveContext, model: string, r
     if (Object.keys(scalarPatch).length) await updateMigrationRow(context, model, duplicate, scalarPatch);
   } else fail(`尚未定义 ${model} 的唯一记录冲突处置，原数据已保留，请更新迁移方案`, 'migration_unknown_unique_conflict');
   await deleteArchivedMigrationRow(context, model, row, 'DUPLICATE_STATE_ORIGINAL_EVIDENCE_PRESERVED');
+}
+
+// The WeChat-only bind path has its own live-order funding and open-cart
+// logic. Share the collision handling with the administrator merge so that
+// messages, old grants and both receipts survive retiring the source.
+export async function mergeWechatOnlyHistoryTx(tx: Prisma.TransactionClient, sourceId: string, targetId: string,
+  migrationId: string) {
+  const context: MigrationArchiveContext = { tx, migrationId, counts: {}, skipped: [], archived: new Set() };
+  const users = [sourceId, targetId];
+  const conversations = await db(tx, 'MiniConversation').findMany({
+    where: { OR: [{ userAId: { in: users } }, { userBId: { in: users } }] },
+  });
+  await mergeConversations(context, {
+    source: { dlmId: sourceId }, target: { dlmId: targetId }, rows: { MiniConversation: conversations },
+  });
+  for (const [model, field] of [
+    ['PointShopOrder', 'dlmId'], ['OpeningBenefitClaim', 'dlmId'],
+    ['RedEnvelopeClaim', 'claimerDlmId'], ['ManualWechatBoss', 'dlmId'],
+  ]) {
+    for (const row of await db(tx, model).findMany({ where: { [field]: sourceId } })) {
+      const patch = { [field]: targetId };
+      const duplicate = await migrationConflict(tx, model, row, patch);
+      if (duplicate) await mergeDuplicate(context, model, row, duplicate, patch);
+      else await updateMigrationRow(context, model, row, patch);
+    }
+  }
 }
 
 async function mergeGenericOwners(context: MigrationArchiveContext, state: State) {
@@ -409,6 +437,8 @@ async function mergeProfile(context: MigrationArchiveContext, state: State, plan
     : games.some(row => ['TECH', 'TRAINEE'].includes(String(row.tier))) ? '技术陪玩' : '娱乐陪玩';
   const { PEIWANID: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...patch } = plan.peiwan;
   void _id; void _createdAt; void _updatedAt;
+  // Historical PEIWAN names are evidence only. The current nickname belongs to Member.
+  delete patch.serverDisplayName;
   await updateMigrationRow(context, 'PEIWAN', primary, { ...patch, type });
 }
 
@@ -446,7 +476,7 @@ async function assertNoSourceReferences(tx: Prisma.TransactionClient, state: Sta
 
 export async function executeAccountMigrationTx(tx: Prisma.TransactionClient, input: AccountMigrationExecuteInput, now = new Date()) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId)) fail('迁移请求编号无效', 'migration_request_id');
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`account-migration:${input.requestId}`}, 0))`;
+  await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`account-migration:${input.requestId}`}, 0))`;
   const existing = await db(tx, 'AccountMigration').findUnique({ where: { id: input.requestId } });
   if (existing) {
     if (existing.sourceDlmId !== input.sourceDlmId || existing.targetDlmId !== input.targetDlmId || existing.mode !== input.mode ||
@@ -455,9 +485,15 @@ export async function executeAccountMigrationTx(tx: Prisma.TransactionClient, in
   }
   const bindingsBefore = await lockWechatOwnersTx(tx, [input.sourceDlmId, input.targetDlmId]);
   const before = await loadState(tx, input);
-  for (const id of identityIds(before).sort()) await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`discord-identity:${id}`}, 0))`;
+  for (const id of identityIds(before).sort()) await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`discord-identity:${id}`}, 0))`;
   await lockDlmWalletsTx(tx, [before.source, before.target].map(row => ({ dlmId: String(row.dlmId), discordUserId: text(row.discordUserId) })));
-  for (const detached of [before.sourceDetached, before.targetDetached]) if (detached) await tx.$queryRaw`SELECT "discordUserId" FROM "Member" WHERE "discordUserId" = ${String(detached.memberKey)} FOR UPDATE`;
+  for (const detached of [before.sourceDetached, before.targetDetached]) if (detached) {
+    const [profile] = await tx.$queryRaw<Array<{ discordUserId: string }>>`
+      SELECT "discordUserId" FROM "Member"
+      WHERE "discordUserId" = ${String(detached.memberKey)} AND "dlmId" = ${String(detached.ownerDlmId)} FOR UPDATE
+    `;
+    if (!profile) fail('账户钱包缺失，请先核实账户数据');
+  }
   const bindingsAfter = await tx.accountBinding.findMany({ where: { dlmId: { in: [input.sourceDlmId, input.targetDlmId] }, provider: { in: WECHAT_PROVIDERS } }, select: { id: true, dlmId: true, unionId: true, provider: true, providerUserId: true } });
   if (migrationCanonical(bindingsBefore) !== migrationCanonical(bindingsAfter)) fail('微信身份已变化，请重新预览', 'migration_binding_changed');
   await lockManualQuotaOwnersTx(tx, identityIds(before));
@@ -515,10 +551,15 @@ export async function executeAccountMigrationTx(tx: Prisma.TransactionClient, in
     await deleteArchivedMigrationRow(context, 'FarmProfile', sourceFarm, 'MERGED_FARM');
   }
   const targetPatch: MigrationRow = { ...plan.totals, sessionVersion: { increment: 1 } };
+  delete targetPatch.totalBalance;
   for (const field of ['withdrawAccount1', 'withdrawAccount2', 'withdrawAccount3', 'wechatDisplayName', 'wechatAvatarUrl']) targetPatch[field] = preferMigrationTarget(state.source[field], state.target[field]) ?? null;
+  // Source ledger rows already moved with their owner, so merging
+  // the accounts must not issue a second credit for the same historical awards.
+  await tx.$executeRaw`SELECT set_config('dlm.loyalty_reason', 'MERGE', true)`;
   await updateMigrationRow(context, 'DlmUser', state.target, targetPatch);
+  await tx.$executeRaw`SELECT set_config('dlm.loyalty_reason', '', true)`;
   if (state.targetMember) await updateMigrationRow(context, 'Member', state.targetMember, {
-    ...Object.fromEntries(['totalBalance', 'income', 'recharge', 'totalSpent'].map(field => [field, plan.totals[field]])),
+    birthday: state.targetMember.birthday ?? state.sourceMember?.birthday ?? null,
     commissionRate: plan.commissionRate, baseCommissionRate: plan.base, status: plan.peiwan ? 'PEIWAN' : state.targetMember.status,
   });
   await recordOwnership(context, state, plan, now);

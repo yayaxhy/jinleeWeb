@@ -99,7 +99,7 @@ export async function GET(request: NextRequest) {
       acceptedAt: true,
       stopwatchStartAt: true,
       cutoffAt: true,
-      hostDlmUser: { select: { dlmId: true, discordDisplayName: true, wechatDisplayName: true } },
+      hostDlmUser: { select: { dlmId: true, discordDisplayName: true, wechatDisplayName: true, member: { select: { serverDisplayName: true } } } },
       host: { select: { discordUserId: true, serverDisplayName: true } },
       worker: { select: { discordUserId: true, serverDisplayName: true } },
     },
@@ -130,6 +130,7 @@ export async function GET(request: NextRequest) {
 
   for (const row of rows) {
     const hostName =
+      row.hostDlmUser?.member?.serverDisplayName ??
       row.host?.serverDisplayName ??
       row.hostDlmUser?.discordDisplayName ??
       row.hostDlmUser?.wechatDisplayName ??

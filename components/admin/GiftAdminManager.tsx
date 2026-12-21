@@ -1,6 +1,8 @@
 'use client';
 
+import Image from 'next/image';
 import { useMemo, useState } from 'react';
+import { useGiftOwnership } from './loyalty/GiftOwnership';
 
 type GiftItem = {
   name: string;
@@ -10,6 +12,8 @@ type GiftItem = {
   active: boolean;
   staffOnlyGift: boolean;
   category: string;
+  ownerId: string;
+  ownerDisplayName: string;
   imageUrl: string | null;
 };
 
@@ -21,6 +25,8 @@ type ApiGift = {
   active: boolean;
   staffOnlyGift: boolean;
   category: string;
+  ownerId: string;
+  ownerDisplayName: string;
   imageUrl: string | null;
 };
 
@@ -32,6 +38,7 @@ type ApiResponse = {
 
 type Props = {
   initialGifts: GiftItem[];
+  canBind?:boolean;
   endpoint: string;
 };
 
@@ -40,6 +47,7 @@ type GiftSnapshot = {
   urlLink: string;
   rate: string;
   category: string;
+  ownerId: string;
   active: boolean;
   staffOnlyGift: boolean;
 };
@@ -60,11 +68,13 @@ const normalizeSnapshot = (gift: GiftItem): GiftSnapshot => ({
   urlLink: gift.urlLink.trim(),
   rate: gift.rate.trim(),
   category: normalizeCategory(gift.category),
+  ownerId: gift.ownerId.trim(),
   active: gift.active,
   staffOnlyGift: gift.staffOnlyGift,
 });
 
-export function GiftAdminManager({ initialGifts, endpoint }: Props) {
+export function GiftAdminManager({ initialGifts, endpoint, canBind=false }: Props) {
+  const binding=useGiftOwnership(canBind);
   const [gifts, setGifts] = useState<GiftItem[]>(() => initialGifts);
   const [giftOrder, setGiftOrder] = useState<string[]>(() => initialGifts.map((gift) => gift.name));
   const [displayCategories, setDisplayCategories] = useState<Record<string, string>>(() => {
@@ -97,6 +107,7 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
     urlLink: '',
     rate: '1',
     category: '默认',
+    ownerId: '',
     active: true,
     staffOnlyGift: false,
     file: null as File | null,
@@ -144,6 +155,7 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
       snapshot.urlLink !== normalized.urlLink ||
       snapshot.rate !== normalized.rate ||
       snapshot.category !== normalized.category ||
+      snapshot.ownerId !== normalized.ownerId ||
       snapshot.active !== normalized.active ||
       snapshot.staffOnlyGift !== normalized.staffOnlyGift;
     const renameValue = (renameInputs[giftName] ?? '').trim();
@@ -177,6 +189,9 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
       formData.append('urlLink', current.urlLink.trim());
       formData.append('rate', current.rate.trim());
       formData.append('category', normalizeCategory(current.category));
+      if (canBind && (current.ownerId.trim() !== savedSnapshots[giftName]?.ownerId || current.category.trim() !== savedSnapshots[giftName]?.category)) {
+        formData.append('ownerId', current.ownerId.trim());
+      }
       formData.append('active', current.active ? 'true' : 'false');
       formData.append('staffOnlyGift', current.staffOnlyGift ? 'true' : 'false');
       const renameValue = (renameInputs[giftName] ?? '').trim();
@@ -189,7 +204,8 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
         formData.append('file', file);
       }
 
-      const response = await fetch(endpoint, { method: 'PATCH', body: formData });
+      const response=await binding.submit(endpoint,'PATCH',formData,savedSnapshots[giftName]?.ownerId??'',current.ownerDisplayName);
+      if(!response)return;
       const data = (await response.json().catch(() => ({}))) as ApiResponse;
       if (!response.ok || !data.gift) {
         throw new Error(data.error ?? '更新失败');
@@ -199,7 +215,7 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
       setGifts((prev) => prev.map((gift) => (gift.name === giftName ? data.gift! : gift)));
       setGiftOrder((prev) => prev.map((name) => (name === giftName ? nextName : name)));
       setDisplayCategories((prev) => {
-        const preserved = prev[giftName] ?? normalizeCategory(current?.category ?? data.gift!.category);
+        const preserved = normalizeCategory(data.gift!.category);
         const next = { ...prev, [nextName]: preserved };
         if (nextName !== giftName) {
           delete next[giftName];
@@ -248,11 +264,9 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
     setDeleteMessage('');
 
     try {
-      const response = await fetch(endpoint, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ giftName }),
-      });
+      const form=new FormData();form.set('giftName',giftName);
+      const response=await binding.submit(endpoint,'DELETE',form,savedSnapshots[giftName]?.ownerId??'',giftMap.get(giftName)?.ownerDisplayName??'');
+      if(!response)return;
       const data = (await response.json().catch(() => ({}))) as ApiResponse;
       if (!response.ok || !data.ok) {
         throw new Error(data.error ?? '删除失败，请稍后重试');
@@ -296,13 +310,15 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
       formData.append('urlLink', createForm.urlLink.trim());
       formData.append('rate', createForm.rate.trim());
       formData.append('category', normalizeCategory(createForm.category));
+      if(canBind && createForm.category.trim()==='老板')formData.append('ownerId',createForm.ownerId.trim());
       formData.append('active', createForm.active ? 'true' : 'false');
       formData.append('staffOnlyGift', createForm.staffOnlyGift ? 'true' : 'false');
       if (createForm.file) {
         formData.append('file', createForm.file);
       }
 
-      const response = await fetch(endpoint, { method: 'POST', body: formData });
+      const response=await binding.submit(endpoint,'POST',formData,'','');
+      if(!response)return;
       const data = (await response.json().catch(() => ({}))) as ApiResponse;
       if (!response.ok || !data.gift) {
         throw new Error(data.error ?? '创建失败');
@@ -324,6 +340,7 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
         urlLink: '',
         rate: '1',
         category: '默认',
+        ownerId: '',
         active: true,
         staffOnlyGift: false,
         file: null,
@@ -340,6 +357,7 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
 
   return (
     <div className="space-y-8">
+      {binding.dialog}
       <div className="rounded-3xl border border-white/10 bg-white/5 p-5 space-y-4">
         <div className="space-y-1">
           <p className="text-sm uppercase tracking-[0.3em] text-white/60">新增礼物</p>
@@ -396,6 +414,13 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
               placeholder="例如：节日"
             />
           </label>
+          {canBind && createForm.category.trim() === '老板' && <label className="space-y-2">
+            <span className="text-xs text-white/70">归属老板（DLM ID 或 Discord ID）</span>
+            <input type="text" spellCheck={false} autoComplete="off" placeholder="留空表示未绑定"
+              value={createForm.ownerId}
+              onChange={event => setCreateForm(prev => ({...prev, ownerId: event.target.value}))}
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white" />
+          </label>}
           <label className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/80">
             <input
               type="checkbox"
@@ -489,7 +514,10 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
                         <div className="flex items-start gap-4">
                           <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-black/30">
                             {current?.imageUrl ? (
-                              <img
+                              <Image
+                                width={96}
+                                height={96}
+                                unoptimized
                                 src={current.imageUrl}
                                 alt={gift.name}
                                 className="h-full w-full object-cover"
@@ -565,6 +593,15 @@ export function GiftAdminManager({ initialGifts, endpoint }: Props) {
                               className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white"
                             />
                           </label>
+                          {canBind && current && current.category.trim() === '老板' && <label className="space-y-2">
+                            <span className="text-xs text-white/70">归属老板（DLM ID 或 Discord ID）</span>
+                            <input type="text" spellCheck={false} autoComplete="off" placeholder="留空表示未绑定"
+                              value={current.ownerId}
+                              onChange={event => handleGiftFieldChange(gift.name, 'ownerId', event.target.value)}
+                              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white" />
+                            {current.ownerDisplayName && current.ownerId.trim() === savedSnapshots[gift.name]?.ownerId &&
+                              <span className="block break-words text-sm text-amber-200">{current.ownerDisplayName}</span>}
+                          </label>}
                           <label className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/80">
                             <input
                               type="checkbox"

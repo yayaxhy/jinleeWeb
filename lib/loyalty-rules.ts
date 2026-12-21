@@ -1,0 +1,348 @@
+import { randomUUID } from 'node:crypto';
+import { type PrismaClient, type LoyaltyRule } from '@prisma/client';
+import { calendarTx, weekdayOf, type CalendarRule } from './loyalty-spend';
+import { loadShopTermsTx, isBlockedCrown, quoteListing } from './loyalty-shop';
+import { decimal, json, object, text, requireValue, runOperation, type Tx, type Input } from './loyalty-actions';
+import {
+  cycles,
+  dateText,
+  isoDay,
+  shiftDay,
+  ruleNames,
+  ruleStatus,
+  seriesStamp,
+  kinds,
+  modules,
+  tabs,
+  messages as m,
+  type Cycle,
+  type Settings,
+  type RuleKind,
+  type Rule,
+  type Configuration,
+  type Action,
+} from './loyalty-console';
+
+function integer(input: unknown, label: string, minimum = 1, maximum = 99, custom?: string) {
+  const raw = typeof input === 'number' ? String(input) : text(input);
+  requireValue(raw, `请填写${label}。`);
+  requireValue(
+    /^\d{1,3}$/.test(raw) && +raw >= minimum && +raw <= maximum,
+    custom ?? `${label}请填 1 到 99 之间的整数。`,
+  );
+  return Number(raw);
+}
+export function parseSettings(kind: RuleKind, input: unknown): Settings {
+  const s = object(input);
+  if (kind === 'BASE') {
+    const base = integer(s.base, '每元基础分');
+    requireValue(
+      Array.isArray(s.vip) && s.vip.length === 13 && Number(s.vip[0]) === 0,
+      'VIP 加成请填 0 到 100 之间的整数。',
+    );
+    const vip = [0];
+    for (let i = 1; i <= 12; i++) {
+      const rate = integer(s.vip[i], 'VIP ' + i, 0, 100, 'VIP 加成请填 0 到 100 之间的整数。');
+      requireValue(rate >= vip[i - 1], `VIP ${i} 的加成不能低于上一级。`);
+      vip.push(rate);
+    }
+    return { base, vip };
+  }
+  if (kind === 'GIFT')
+    return { ordinary: integer(s.ordinary, '普通礼物倍率'), regular: integer(s.regular, '平日专属打赏倍率') };
+  if (kind === 'RATE')
+    return { percent: decimal(s.percent, 2, '100', '新比例请填 0 到 100，最多两位小数。').toFixed() };
+  if (kind === 'PROMO' || kind === 'LIMIT') {
+    requireValue(
+      Array.isArray(s.itemIds) && s.itemIds.length && s.itemIds.every((id) => text(id) && text(id).length <= 128),
+      m.select,
+    );
+    const itemIds = [...new Set(s.itemIds.map(text))].sort();
+    if (kind === 'PROMO')
+      return {
+        itemIds,
+        discount: decimal(s.discount, 1, '9.9', '折扣请填 0.1 到 9.9，最多一位小数。', '0.1').toFixed(),
+      };
+    requireValue(itemIds.length === 1, m.select);
+    const cycle = text(s.cycle) as Cycle;
+    requireValue(Object.hasOwn(cycles, cycle), '请选择限购周期。');
+    return cycle === 'NONE'
+      ? { itemIds, cycle }
+      : { itemIds, cycle, cap: integer(s.cap, '每人可兑件数', 1, 99, '限购件数请填 1 到 99 之间的整数。') };
+  }
+  const result: Settings = {
+    gate: decimal(s.gate, 2, '99999.99', '门槛请填 0 到 99,999.99 元，最多两位小数。').toFixed(),
+    order: integer(s.order, '达标后点单倍率'),
+    special: integer(s.special, '活动日专属打赏倍率'),
+  };
+  if (kind === 'WEEKLY') {
+    requireValue(
+      Array.isArray(s.days) && s.days.length && s.days.every((n) => Number.isInteger(n) && n >= 1 && n <= 7),
+      '请至少选择一个活动日。',
+    );
+    result.days = [...new Set<number>(s.days)].sort();
+  }
+  return result;
+}
+
+function validateDates(kind: RuleKind, from: string, end: string | null, today: string) {
+  requireValue(isoDay(from), '请选择生效日期。');
+  requireValue(from > today, m.future);
+  if (end || kind === 'DATED' || kind === 'PROMO') {
+    requireValue(end && isoDay(end), '请选择结束日期。');
+    requireValue(end >= from, m.dateOrder);
+  }
+}
+function nameOf(kind: RuleKind, input: unknown) {
+  if (kind === 'BASE' || kind === 'GIFT' || kind === 'RATE' || kind === 'LIMIT') return ruleNames[kind];
+  const name = text(input);
+  requireValue(
+    name && Array.from(name).length <= 40 && !/[\u0000-\u001f]/.test(name),
+    kind === 'PROMO' ? '折扣名称请填写 1 到 40 个字。' : '活动名称请填写 1 到 40 个字。',
+  );
+  return name;
+}
+function ruleView(row: LoyaltyRule, lastDay?: string | null): Rule {
+  return {
+    id: row.id,
+    kind: row.kind as RuleKind,
+    series: row.series,
+    name: row.name,
+    settings: row.settings as Settings,
+    revision: row.revision,
+    startsOn: row.startsOn,
+    endsOn: row.endsOn,
+    stopBefore: row.stopBefore,
+    basedOn: row.basedOn,
+    status: row.status,
+    lastDay: lastDay ?? row.endsOn,
+  };
+}
+export async function listRules(tx: Tx) {
+  const calendar = await calendarTx(tx);
+  const boundaries = new Map(calendar.map((r) => [r.id, r.lastDay]));
+  const rows = await tx.loyaltyRule.findMany({ where: { status: { not: 'DELETED' } }, orderBy: { id: 'desc' } });
+  return rows.map((row) => ruleView(row, boundaries.get(row.id)));
+}
+export async function configuration(tx: Tx, day: string): Promise<Configuration> {
+  const rules = await listRules(tx);
+  const terms = await loadShopTermsTx(tx, null);
+  const items = await tx.pointShopItem.findMany({ orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] });
+  return {
+    day,
+    rules,
+    products: items.map((item) => {
+      const q = quoteListing(item, terms);
+      return {
+        id: item.id,
+        name: item.name,
+        regular: item.pointsCost.toFixed(),
+        price: q?.price.toFixed() ?? null,
+        intro: !!q?.intro,
+        active: item.isActive,
+      };
+    }),
+  };
+}
+
+export async function validateProducts(tx: Tx, settings: Settings, kind: string) {
+  if (kind !== 'PROMO' && kind !== 'LIMIT') return new Map<string, string>();
+  const itemIds = settings.itemIds!;
+  const rows = await tx.pointShopItem.findMany({ where: { id: { in: itemIds } } });
+  requireValue(rows.length === itemIds.length, m.select);
+  const terms = await loadShopTermsTx(tx, null);
+  for (const row of rows) {
+    requireValue(row.deliveryType !== 'BALANCE', m.balance);
+    requireValue(!isBlockedCrown(row), m.crown);
+    if (kind === 'PROMO') requireValue(row.isActive, `${row.name}当前不能参加折扣。`);
+    requireValue(quoteListing(row, terms), m.unavailable);
+  }
+  return new Map(rows.map((item) => [item.id, item.name]));
+}
+
+// Rebuild effective end dates for a proposed replacement without changing any
+// published rows. Cancelling one may reveal an older, conflicting version.
+export function effectiveCalendar(rules: Rule[]): CalendarRule[] {
+  const seen = new Map<string, string>();
+  return rules
+    .filter((r) => r.status === 'PUBLISHED')
+    .sort((a, b) => b.startsOn.localeCompare(a.startsOn))
+    .map((r) => {
+      const next = seen.get(r.series);
+      requireValue(next !== r.startsOn, `${dateText(r.startsOn)} 已有相同设置的生效安排，请先取消原安排。`);
+      seen.set(r.series, r.startsOn);
+      const ends = [r.endsOn, r.stopBefore && shiftDay(r.stopBefore, -1), next && shiftDay(next, -1)].filter(
+        (v): v is string => !!v,
+      );
+      return { ...r, lastDay: ends.sort()[0] ?? null };
+    });
+}
+export function firstConflict(calendar: CalendarRule[], preferred: number) {
+  let conflict: { day: string; name: string; item?: string } | undefined;
+  const events = calendar.filter((r) => ['WEEKLY', 'DATED', 'PROMO'].includes(r.kind));
+  for (let i = 0; i < events.length; i++) {
+    const a = events[i];
+    for (const b of events.slice(i + 1)) {
+      if (a.kind !== b.kind || a.series === b.series) continue;
+      const start = a.startsOn > b.startsOn ? a.startsOn : b.startsOn;
+      const sa = a.settings as Settings,
+        sb = b.settings as Settings;
+      const item = a.kind === 'PROMO' ? sa.itemIds!.find((id) => sb.itemIds!.includes(id)) : undefined;
+      if (a.kind === 'PROMO' && !item) continue;
+      // The first seven dates cover every weekday, even for infinite schedules.
+      for (let n = 0; n < 7; n++) {
+        const day = shiftDay(start, n);
+        if ((a.lastDay && a.lastDay < day) || (b.lastDay && b.lastDay < day) || (conflict && conflict.day <= day))
+          break;
+        if (a.kind === 'WEEKLY' && (!sa.days!.includes(weekdayOf(day)) || !sb.days!.includes(weekdayOf(day))))
+          continue;
+        conflict = { day, name: a.id === preferred ? b.name : a.name, item };
+        break;
+      }
+    }
+  }
+  return conflict;
+}
+export async function proposedCalendar(tx: Tx, rules: Rule[], candidate: Rule) {
+  const calendar = effectiveCalendar([...rules.filter((r) => r.id !== candidate.id), candidate]);
+  const conflict = firstConflict(calendar, candidate.id);
+  if (conflict) {
+    if (conflict.item) {
+      const product = await tx.pointShopItem.findUnique({ where: { id: conflict.item }, select: { name: true } });
+      requireValue(
+        false,
+        `${product?.name ?? '—'}在 ${dateText(conflict.day)} 已有折扣，请调整日期或移除该商品。`,
+      );
+    }
+    requireValue(false, `${dateText(conflict.day)} 已有同类活动“${conflict.name}”，请调整日期。`);
+  }
+  return calendar;
+}
+export async function draftCalendar(tx: Tx, rules: Rule[], id: unknown, revision: unknown) {
+  const draft = rules.find((r) => r.status === 'DRAFT' && r.id === id);
+  requireValue(draft, m.draft);
+  requireValue(draft.revision === revision);
+  requireValue(isoDay(draft.startsOn), '请选择生效日期。');
+  await validateProducts(tx, draft.settings, draft.kind);
+  return proposedCalendar(tx, rules, { ...draft, status: 'PUBLISHED' });
+}
+
+export async function changeRule(client: PrismaClient, actor: string, input: Input) {
+  const action = text(input.action) as Action;
+  const kind = text(input.kind) as RuleKind;
+  requireValue(
+    kinds.includes(kind) && ['SAVE', 'PUBLISH', 'CANCEL', 'STOP', 'DELETE', 'RESTORE'].includes(action),
+  );
+  return runOperation(
+    client,
+    actor,
+    input,
+    {
+      module: tabs[modules[kind]],
+      action: kind === 'RATE' && action === 'PUBLISH' ? 'RATE' : action,
+      subject: text(input.name) || tabs[modules[kind]],
+    },
+    async (tx, day, audit) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(52746,3150)`;
+      const rules = await listRules(tx);
+      const prior = rules.find((r) => r.id === input.ruleId);
+      if (input.ruleId != null || action !== 'SAVE')
+        requireValue(prior && prior.kind === kind && prior.revision === input.revision);
+      if (prior) {
+        audit.before = prior;
+        audit.subject = prior.name || tabs[modules[kind]];
+        audit.related = String(prior.id);
+      }
+      const save = async (row: Rule, message: string) => {
+        audit.after = row;
+        audit.subject = row.name || tabs[modules[kind]];
+        return { ruleId: row.id, message };
+      };
+      if (action === 'RESTORE' || (action === 'SAVE' && input.copy === true)) {
+        requireValue(
+          prior && (action === 'RESTORE' ? prior.status !== 'DRAFT' : ['WEEKLY', 'DATED', 'PROMO'].includes(kind)),
+        );
+        const copy = action === 'SAVE';
+        const row = await tx.loyaltyRule.create({
+          data: {
+            kind,
+            series: copy ? randomUUID() : prior.series,
+            name: copy ? '' : prior.name,
+            settings: json(prior.settings),
+            startsOn: '',
+            basedOn: prior.id,
+          },
+        });
+        return save(ruleView(row), copy ? '草稿已保存，当前规则不变。' : '已生成草稿，请核对后再预约发布。');
+      }
+      if (action === 'SAVE') {
+        const name = nameOf(kind, input.name);
+        const settings = parseSettings(kind, input.settings);
+        const startsOn = text(input.startsOn);
+        const endsOn = ['WEEKLY', 'DATED', 'PROMO'].includes(kind) ? text(input.endsOn) || null : null;
+        validateDates(kind, startsOn, endsOn, day);
+        await validateProducts(tx, settings, kind);
+        const series =
+          kind === 'LIMIT'
+            ? 'LIMIT:' + settings.itemIds![0]
+            : ['BASE', 'GIFT', 'RATE'].includes(kind)
+              ? kind
+              : (prior?.series ?? randomUUID());
+        requireValue(!prior || prior.series === series);
+        const data = { name, kind, series, settings: json(settings), startsOn, endsOn };
+        const row =
+          prior?.status === 'DRAFT'
+            ? await tx.loyaltyRule.update({
+                where: { id: prior.id, revision: prior.revision, status: 'DRAFT' },
+                data: { ...data, revision: { increment: 1 } },
+              })
+            : await tx.loyaltyRule.create({ data: { ...data, basedOn: prior?.id } });
+        return save(ruleView(row), '草稿已保存，当前规则不变。');
+      }
+      requireValue(prior);
+      const next = { ...prior };
+      let message = '';
+      if (action === 'DELETE') {
+        requireValue(prior.status === 'DRAFT');
+        next.status = 'DELETED';
+        message = '草稿已删除。';
+      } else {
+        requireValue(input.stamp === seriesStamp(rules, prior.series));
+        if (action === 'PUBLISH') {
+          requireValue(prior.status === 'DRAFT');
+          validateDates(kind, prior.startsOn, prior.endsOn, day);
+          nameOf(kind, prior.name);
+          const settings = parseSettings(kind, prior.settings);
+          await validateProducts(tx, settings, kind);
+          next.status = 'PUBLISHED';
+          message = `已预约，将于 ${dateText(prior.startsOn)} 零点生效。`;
+        } else if (action === 'CANCEL') {
+          requireValue(ruleStatus(prior, day) === '待生效', '这项安排已生效，请刷新后查看。');
+          next.status = 'CANCELLED';
+          message = '已取消生效安排。';
+        } else {
+          requireValue(
+            ['DATED', 'WEEKLY', 'PROMO'].includes(kind) &&
+              ruleStatus(prior, day) === '生效中' &&
+              !prior.stopBefore &&
+              (!prior.lastDay || prior.lastDay > day) &&
+              input.stopBefore === shiftDay(day, 1),
+          );
+          next.stopBefore = shiftDay(day, 1);
+          message = `已安排在 ${dateText(next.stopBefore)} 零点结束。`;
+        }
+        await proposedCalendar(tx, rules, next);
+      }
+      const updated = await tx.loyaltyRule.update({
+        where: { id: prior.id, revision: prior.revision },
+        data: {
+          status: next.status,
+          stopBefore: next.stopBefore,
+          revision: { increment: 1 },
+        },
+      });
+      const actual = updated.status === 'PUBLISHED' ? (await calendarTx(tx)).find((r) => r.id === prior.id) : null;
+      return save(ruleView(updated, actual?.lastDay), message);
+    },
+  );
+}

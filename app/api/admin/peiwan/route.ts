@@ -4,7 +4,7 @@ import { canEditPeiwanInfo, isHowardReadOnlyDiscordId } from '@/lib/admin';
 import { prisma } from '@/lib/prisma';
 import { buildPeiwanDataObject, normalizePeiwanPayload } from '@/lib/peiwan/payload';
 import { getServerSession } from '@/lib/session';
-import { getNextPeiwanId, registerPeiwanProfile } from '@/lib/peiwan/registerPeiwan';
+import { getNextPeiwanId, upsertPeiwanMember } from '@/lib/peiwan/registerPeiwan';
 
 const peiwanIdConflict = () => NextResponse.json({ error: '该陪玩 ID 已被占用' }, { status: 409 });
 
@@ -39,27 +39,22 @@ export async function POST(request: Request) {
       if (idConflict) return peiwanIdConflict();
     }
 
-    await prisma.member.upsert({
-      where: { discordUserId },
-      update: { status: 'PEIWAN' },
-      create: {
-        discordUserId,
-        status: 'PEIWAN',
-      },
-    });
-
-    const nextPeiwanId = peiwanId ?? (await getNextPeiwanId(prisma));
     const data = buildPeiwanDataObject(payload);
-    const created = await prisma.pEIWAN.create({
-      data: {
-        PEIWANID: nextPeiwanId,
-        discordUserId,
-        baseCommissionRate: payload.commissionRate.toString(),
-        ...data,
-      },
+    // Creating a Member can provision a DLM account. If profile creation
+    // fails, roll back the new account and any status change with it.
+    const created = await prisma.$transaction(async (tx) => {
+      await upsertPeiwanMember(tx, discordUserId);
+      const nextPeiwanId = peiwanId ?? (await getNextPeiwanId(tx));
+      return tx.pEIWAN.create({
+        data: {
+          PEIWANID: nextPeiwanId,
+          discordUserId,
+          baseCommissionRate: payload.commissionRate.toString(),
+          ...data,
+        },
+        select: { PEIWANID: true, type: true },
+      });
     });
-
-    await registerPeiwanProfile(discordUserId);
 
     return NextResponse.json({ peiwanId: created.PEIWANID, type: created.type }, { status: 201 });
   } catch (error) {

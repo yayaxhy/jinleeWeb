@@ -24,8 +24,8 @@ const userName = (user: {
   wechatDisplayName: string | null;
   member: { serverDisplayName: string | null } | null;
 }) =>
-  user.discordDisplayName ||
   user.member?.serverDisplayName ||
+  user.discordDisplayName ||
   user.wechatDisplayName ||
   user.dlmId;
 

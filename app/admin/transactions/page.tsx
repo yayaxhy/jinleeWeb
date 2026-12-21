@@ -113,6 +113,7 @@ export default async function AdminTransactionsPage(props: PageProps) {
           dlmId: true,
           discordUserId: true,
           discordDisplayName: true,
+          member: { select: { serverDisplayName: true } },
           wechatDisplayName: true,
         },
       })
@@ -176,6 +177,7 @@ export default async function AdminTransactionsPage(props: PageProps) {
         select: {
           dlmId: true,
           discordDisplayName: true,
+          member: { select: { serverDisplayName: true } },
           wechatDisplayName: true,
         },
       })
@@ -186,7 +188,7 @@ export default async function AdminTransactionsPage(props: PageProps) {
   const dlmNameMap = new Map(
     relatedDlmUsers.map((row) => [
       row.dlmId,
-      row.discordDisplayName?.trim() || row.wechatDisplayName?.trim() || '',
+      row.member?.serverDisplayName?.trim() || row.discordDisplayName?.trim() || row.wechatDisplayName?.trim() || '',
     ])
   );
   const resolveDisplayName = (params: { discordUserId?: string | null; dlmId?: string | null }) => {
@@ -298,6 +300,7 @@ export default async function AdminTransactionsPage(props: PageProps) {
               <p className="text-sm text-white/60">
                 {fromId
                   ? `主用户ID：${
+                      userSummary?.member?.serverDisplayName ??
                       userSummary?.discordDisplayName ??
                       userSummary?.wechatDisplayName ??
                       userSummary?.discordUserId ??

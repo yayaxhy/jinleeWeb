@@ -46,8 +46,8 @@ export default async function HeartPage() {
 
   const discordId = currentUser.discordUserId;
   const displayName =
-    currentUser.dlmUser.discordDisplayName ??
     currentUser.dlmUser.member?.serverDisplayName ??
+    currentUser.dlmUser.discordDisplayName ??
     currentUser.dlmUser.wechatDisplayName ??
     currentUser.dlmId;
 

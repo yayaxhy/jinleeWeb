@@ -1,3 +1,6 @@
+import { isBlockedCrown, loadShopTermsTx, quoteListing } from './loyalty-shop';
+import { LoyaltyError, runOperation, requireValue, text, type Tx } from './loyalty-actions';
+import { tabs, messages as m } from './loyalty-console';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { normalizeVoucherDecimal, parseCustomVoucherRule, type CustomVoucherRule } from './custom-voucher';
@@ -62,7 +65,7 @@ export async function readPointShopAdmin(db: Pick<PrismaClient, 'pointShopItem' 
 }
 
 export async function savePointShopAdmin(
-  db: Pick<PrismaClient, '$transaction'>,
+  db: Pick<PrismaClient, '$transaction'>|Tx,
   body: unknown,
   create: boolean,
 ) {
@@ -78,9 +81,11 @@ export async function savePointShopAdmin(
   if (imageUrl) await assertCopyImagesExist({ imageUrl }, new Set(['imageUrl']));
   if (create && !fields?.voucherRule) throw invalid();
 
-  return db.$transaction(async (tx) => {
+  const apply=async(tx:Tx)=>{
     const current = create ? null : await tx.pointShopItem.findUnique({ where: { id } });
     if (!create && (!current || current.updatedAt.getTime() !== expectedUpdatedAt!.getTime())) throw conflict();
+    const activating=fields?.isActive ?? body.isActive;
+    if(!imageOnly && activating && current?.deliveryType==='BALANCE')throw new PointShopAdminError(m.balance,400);
     if (current && !imageOnly && current.deliveryType !== 'COUPON' && current.sku !== 'BLOCK_STACK_VOUCHER') throw invalid();
     // Legacy coupons keep their identity and names: some pre-enum gift coupons
     // still use the original name during fulfillment. Never convert them in place.
@@ -88,9 +93,11 @@ export async function savePointShopAdmin(
     if (!imageOnly && current?.voucherRule != null && !parseCustomVoucherRule(current.voucherRule)) throw invalid();
     const rule = fields?.voucherRule ?? parseCustomVoucherRule(current?.voucherRule);
     const active = fields?.isActive ?? body.isActive;
+    if(!imageOnly && active && isBlockedCrown({sku:current?.sku??'',name:fields?.name??current?.name??'',
+        couponType:current?.couponType??null,voucherRule:rule}))throw new PointShopAdminError(m.crown,400);
     if (!imageOnly && active && rule?.kind === 'GIFT') {
       const gift = await tx.gift.findUnique({ where: { GiftName: rule.giftName } });
-      if (!gift?.active || gift.staffOnlyGift || !gift.price?.gt(0)) throw invalid();
+      if (!gift?.active || gift.staffOnlyGift || !gift.price?.gt(0)) throw new PointShopAdminError(m.unavailable,400);
     }
     if (create) {
       return tx.pointShopItem.create({ data: {
@@ -111,5 +118,32 @@ export async function savePointShopAdmin(
     });
     if (changed.count !== 1) throw conflict();
     return { id };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  };
+  return '$transaction' in db ? db.$transaction(apply,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}):apply(db);
+}
+
+export async function saveAuditedPointShopItem(db:PrismaClient,actor:string,body:unknown,create:boolean) {
+  if(!isRecord(body))throw invalid();
+  const itemId=text(body.id);
+  const input={id:text(body.requestId)||randomUUID(),action:'PRODUCT',create,body};
+  return runOperation(db,actor,input,{module:tabs[3],action:'PRODUCT',subject:text(body.name)||itemId},async(tx,_day,audit)=>{
+    const prior=create?null:await tx.pointShopItem.findUnique({where:{id:itemId}});
+    audit.before=prior;
+    audit.subject=prior?.name??audit.subject;
+    try {
+      const {id}=await savePointShopAdmin(tx,body,create);
+      const saved=await tx.pointShopItem.findUniqueOrThrow({where:{id}});
+      if (saved.isActive && body.action!=='image') {
+        requireValue(saved.deliveryType!=='BALANCE',m.balance);
+        requireValue(!isBlockedCrown(saved),m.crown);
+        requireValue(quoteListing(saved,await loadShopTermsTx(tx,null)),m.unavailable);
+      }
+      audit.after=saved;
+      audit.subject=saved.name;
+      return {message:body.action==='toggle'?(saved.isActive?'已上架':'已下架'):'已保存'};
+    }catch(error){
+      if(error instanceof PointShopAdminError)throw new LoyaltyError(error.message);
+      throw error;
+    }
+  });
 }

@@ -26,23 +26,20 @@ export async function getNextPeiwanId(db: Pick<Prisma.TransactionClient, 'pEIWAN
   }
 }
 
+export async function upsertPeiwanMember(tx: Prisma.TransactionClient, discordUserId: string) {
+  return tx.member.upsert({
+    where: { discordUserId },
+    update: { status: MemberStatus.PEIWAN },
+    create: { discordUserId, status: MemberStatus.PEIWAN },
+    select: { dlmId: true },
+  });
+}
+
 export async function registerPeiwanProfile(discordUserId: string) {
   return prisma.$transaction(async (tx) => {
-    await tx.member.upsert({
-      where: { discordUserId },
-      update: {},
-      create: { discordUserId },
-    });
-
-    await tx.member.update({
-      where: { discordUserId },
-      data: {
-        status: MemberStatus.PEIWAN,
-      },
-    });
-
+    const member = await upsertPeiwanMember(tx, discordUserId);
     const peiwan = await tx.pEIWAN.findUnique({
-      where: { discordUserId },
+      where: { discordUserId, member: { dlmId: member.dlmId } },
       select: { PEIWANID: true, defaultQuotationCode: true },
     });
 

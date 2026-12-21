@@ -23,13 +23,13 @@ export function migrationCanonical(value: unknown): string {
 }
 export const migrationHash = (value: unknown) => createHash('sha256').update(migrationCanonical(value)).digest('hex');
 
-export function mergeMigrationPeiwan(source: MigrationRow | null, target: MigrationRow | null, member: MigrationRow, balance: unknown): MigrationRow | null {
+export function mergeMigrationPeiwan(source: MigrationRow | null, target: MigrationRow | null, member: MigrationRow): MigrationRow | null {
   if (!source && !target) return null;
   const original = source ?? target!;
   const preferred = target ?? source!;
   const result = { ...preferred, PEIWANID: original.PEIWANID,
-    discordUserId: member.discordUserId, serverDisplayName: member.serverDisplayName,
-    totalEarn: migrationSum(source?.totalEarn, target?.totalEarn), balance: migrationDecimal(balance),
+    discordUserId: member.discordUserId,
+    totalEarn: migrationSum(source?.totalEarn, target?.totalEarn),
     MP_url: preferMigrationTarget(source?.MP_url, target?.MP_url) ?? null,
     voicePreviewUrl: nonemptyMigrationValue(target?.voicePreviewUrl) ? target!.voicePreviewUrl : source?.voicePreviewUrl ?? null,
     voicePreviewFilename: nonemptyMigrationValue(target?.voicePreviewUrl) ? target!.voicePreviewFilename ?? null : source?.voicePreviewFilename ?? null,
@@ -57,9 +57,9 @@ export function mergeMigrationPeiwan(source: MigrationRow | null, target: Migrat
  * identity and rights affect the reviewed merge plan. */
 export function migrationPlanFingerprint(rows: Record<string, MigrationRow[]>, roles: unknown) {
   const names = ['DlmUser', 'Member', 'PEIWAN', 'AccountBinding', 'DetachedDiscordAccount', 'VipBenefitProfile',
-    'PeiwanGameProfile', 'PeiwanDeletion', 'CommissionBuff', 'AutoCommissionBuff', 'FlowBuff', 'SpendBuff',
+    'GiftLoyaltyOwner', 'PeiwanGameProfile', 'PeiwanDeletion', 'CommissionBuff', 'AutoCommissionBuff', 'FlowBuff', 'SpendBuff',
     'ManualQuotaBatch', 'ManualQuotaRestoration', 'WithdrawalAccount', 'Referral', 'ReferralPolicy', 'LotteryPity', 'FarmPlot'];
-  const omit = new Set(['totalBalance', 'income', 'recharge', 'totalSpent', 'loyaltyPoints', 'points', 'totalEarn', 'balance',
+  const omit = new Set(['totalBalance', 'income', 'bonusBalance', 'recharge', 'totalSpent', 'loyaltyPoints', 'points', 'totalEarn', 'balance',
     'updatedAt', 'lastLoginAt', 'lastUsedAt', 'lastReminderSentAt']);
   const reduced = Object.fromEntries(names.map(name => [name, (rows[name] ?? []).filter(row => !(['FlowBuff', 'SpendBuff'].includes(name) && migrationDecimal(row.remainingExtra).isZero() && row.expiresAt instanceof Date && row.expiresAt.getTime() === 0)).map(row => Object.fromEntries(Object.entries(row).filter(([key]) => !omit.has(key))))]));
   return migrationHash({ version: 1, rows: reduced, roles });

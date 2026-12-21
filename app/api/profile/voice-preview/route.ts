@@ -54,15 +54,13 @@ const normalizeContentType = (contentType?: string | null) =>
 const ensurePeiwan = async (request?: Request) => {
   const currentUser = await getCurrentDlmUser(request);
   const discordUserId = currentUser?.discordUserId?.trim();
-  if (!discordUserId) {
+  if (!currentUser || !discordUserId) {
     return { error: NextResponse.json({ error: await renderSiteCopy("site.app.api.profile.voice.preview.route.e8041a8c9358") }, { status: 401 }) };
   }
 
   const member = await prisma.member.findUnique({
-    where: { discordUserId },
-    include: {
-      peiwan: true,
-    },
+    where: { discordUserId, dlmId: currentUser.dlmId },
+    select: { status: true, peiwan: true },
   });
   if (!member || member.status !== 'PEIWAN' || !member.peiwan) {
     return { error: NextResponse.json({ error: await renderSiteCopy("site.app.api.profile.voice.preview.route.eb1044a1dfa7") }, { status: 403 }) };

@@ -109,14 +109,39 @@ async function deliverDiscord(
   notificationId: string,
   recipient: { discordUserId: string | null },
   notification: { title: string; body: string; href: string | null },
+  hasDelivery: boolean,
 ) {
+  const channel = GuildNotificationChannel.DISCORD;
+  if (!hasDelivery) {
+    await prisma.guildNotificationDelivery.createMany({
+      data: [{ notificationId, channel }],
+      skipDuplicates: true,
+    });
+  }
+  // Concurrent callbacks and the retry worker share one delivery. Claim it
+  // before the HTTP call, without holding a SQL transaction across the network.
+  // The request times out after 8s. A crashed sender can be reclaimed after 60s.
+  const [claim] = await prisma.guildNotificationDelivery.updateManyAndReturn({
+    where: {
+      notificationId, channel,
+      OR: [
+        { status: "FAILED" },
+        ...(recipient.discordUserId ? [{ status: "SKIPPED" as const }] : []),
+        { status: "PENDING", attempts: 0 },
+        { status: "PENDING", updatedAt: { lt: new Date(Date.now() - 60_000) } },
+      ],
+    },
+    data: { status: "PENDING", attempts: { increment: 1 }, error: null },
+    select: { id: true, attempts: true },
+  });
+  if (!claim) return;
+  const finish = (status: GuildNotificationDeliveryStatus, error: string | null) =>
+    prisma.guildNotificationDelivery.updateMany({
+      where: { id: claim.id, attempts: claim.attempts, status: "PENDING" },
+      data: { status, error, sentAt: status === "SENT" ? new Date() : null },
+    });
   if (!recipient.discordUserId) {
-    await updateDelivery(
-      notificationId,
-      GuildNotificationChannel.DISCORD,
-      GuildNotificationDeliveryStatus.SKIPPED,
-      "discord_not_bound",
-    );
+    await finish("SKIPPED", "discord_not_bound");
     return;
   }
 
@@ -128,19 +153,11 @@ async function deliverDiscord(
       body: notification.body,
       href: notification.href,
     });
-    await updateDelivery(
-      notificationId,
-      GuildNotificationChannel.DISCORD,
-      GuildNotificationDeliveryStatus.SENT,
-    );
   } catch (error) {
-    await updateDelivery(
-      notificationId,
-      GuildNotificationChannel.DISCORD,
-      GuildNotificationDeliveryStatus.FAILED,
-      safeErrorMessage(error),
-    );
+    await finish("FAILED", safeErrorMessage(error));
+    return;
   }
+  await finish("SENT", null);
 }
 
 async function deliverEmail(
@@ -299,10 +316,8 @@ async function deliverNotification(notificationId: string) {
   });
   if (!notification) return;
 
-  const completed = new Set(
-    notification.deliveries
-      ?.filter((item) => item.status === GuildNotificationDeliveryStatus.SENT)
-      .map((item) => item.channel) ?? [],
+  const delivery = notification.deliveries.find(
+    (item) => item.channel === GuildNotificationChannel.DISCORD,
   );
   const payload = {
     title: notification.title,
@@ -310,8 +325,8 @@ async function deliverNotification(notificationId: string) {
     href: notification.href,
   };
   const jobs: Promise<unknown>[] = [];
-  if (!completed.has(GuildNotificationChannel.DISCORD))
-    jobs.push(deliverDiscord(notification.id, notification.dlmUser, payload));
+  if (delivery?.status !== GuildNotificationDeliveryStatus.SENT)
+    jobs.push(deliverDiscord(notification.id, notification.dlmUser, payload, !!delivery));
   await Promise.allSettled(jobs);
 }
 
@@ -334,15 +349,23 @@ export async function publishGuildNotification(input: GuildNotificationInput) {
   } satisfies Prisma.GuildNotificationUncheckedCreateInput;
 
   const notification = dedupeKey
-    ? await prisma.guildNotification.upsert({
-        where: { dedupeKey },
-        create: {
-          ...data,
-          dedupeKey,
-          deliveries: { create: makeDeliveryRows(delivered) },
-        },
-        update: {},
-        include: { deliveries: true },
+    ? await prisma.$transaction(async (tx) => {
+        // Nested Prisma upserts can race on the unique key. Let PostgreSQL
+        // choose the winner and create its initial channel rows atomically.
+        const [created] = await tx.guildNotification.createManyAndReturn({
+          data: [{ ...data, dedupeKey }],
+          skipDuplicates: true,
+        });
+        if (!created) {
+          return tx.guildNotification.findUniqueOrThrow({
+            where: { dedupeKey },
+            include: { deliveries: true },
+          });
+        }
+        const deliveries = await tx.guildNotificationDelivery.createManyAndReturn({
+          data: makeDeliveryRows(delivered).map((row) => ({ ...row, notificationId: created.id })),
+        });
+        return { ...created, deliveries };
       })
     : await prisma.guildNotification.create({
         data: {

@@ -28,10 +28,17 @@ const toJson = (value: unknown) =>
     return item;
   });
 
-const effectiveBalance = (user: {
-  totalBalance: Prisma.Decimal;
-  member: { totalBalance: Prisma.Decimal } | null;
-}) => user.member?.totalBalance ?? user.totalBalance;
+// Never run the legacy settlement against the new wallet or a client with
+// unknown schema metadata. The cutover and its old snapshots predate bonuses.
+function assertLegacyWalletSchema() {
+  const models = Prisma.dmmf.datamodel.models;
+  const dlm = models.find(model => model.name === 'DlmUser');
+  const member = models.find(model => model.name === 'Member');
+  if (!dlm || dlm.fields.some(field => field.name === 'bonusBalance') ||
+      !member?.fields.some(field => field.name === 'totalBalance')) {
+    throw new Error('legacy_cutover_disabled_for_dlm_wallet');
+  }
+}
 
 const getOutputDirectory = (cutoverAt: Date) => {
   const configured = getArg('--output-dir');
@@ -145,12 +152,11 @@ async function settleBalances(cutoverAt: Date) {
             recharge: true,
             totalSpent: true,
             loyaltyPoints: true,
-            member: { select: { totalBalance: true, income: true, recharge: true, totalSpent: true } },
           },
           orderBy: { dlmId: 'asc' },
         }),
         tx.pEIWAN.findMany({
-          select: { PEIWANID: true, discordUserId: true, balance: true, totalEarn: true, member: { select: { totalBalance: true } } },
+          select: { PEIWANID: true, discordUserId: true, totalEarn: true },
           orderBy: { PEIWANID: 'asc' },
         }),
       ]);
@@ -158,26 +164,28 @@ async function settleBalances(cutoverAt: Date) {
       const preCutoverWallets = users.map((user) => ({
         dlmId: user.dlmId,
         discordUserId: user.discordUserId,
-        totalBalance: effectiveBalance(user).toString(),
-        income: (user.member?.income ?? user.income).toString(),
-        recharge: (user.member?.recharge ?? user.recharge).toString(),
-        totalSpent: (user.member?.totalSpent ?? user.totalSpent).toString(),
+        totalBalance: user.totalBalance.toString(),
+        income: user.income.toString(),
+        recharge: user.recharge.toString(),
+        totalSpent: user.totalSpent.toString(),
         loyaltyPoints: user.loyaltyPoints.toString(),
       }));
+      // Keep the two legacy keys in the archive, sourced from a single wallet.
+      const balances = new Map(users.map(user => [user.discordUserId, user.totalBalance]));
       const preCutoverPeiwanBalances = peiwan.map((row) => ({
         peiwanId: row.PEIWANID,
         discordUserId: row.discordUserId,
-        balance: row.balance.toString(),
-        memberBalance: row.member.totalBalance.toString(),
+        balance: (balances.get(row.discordUserId) ?? ZERO).toString(),
+        memberBalance: (balances.get(row.discordUserId) ?? ZERO).toString(),
         totalEarn: row.totalEarn.toString(),
       }));
 
       const settlementRows = users
-        .map((user) => ({ user, balance: effectiveBalance(user) }))
+        .map((user) => ({ user, balance: user.totalBalance }))
         .filter(({ balance }) => !balance.eq(ZERO));
       const positive = settlementRows.filter(({ balance }) => balance.gt(ZERO));
       const negative = settlementRows.filter(({ balance }) => balance.lt(ZERO));
-      const nonZeroIncomeCount = users.filter((user) => !(user.member?.income ?? user.income).eq(ZERO)).length;
+      const nonZeroIncomeCount = users.filter((user) => !user.income.eq(ZERO)).length;
 
       await tx.individualTransaction.createMany({
         data: settlementRows.map(({ user, balance }) => ({
@@ -192,11 +200,7 @@ async function settleBalances(cutoverAt: Date) {
         })),
       });
 
-      await Promise.all([
-        tx.dlmUser.updateMany({ data: { income: ZERO, recharge: ZERO } }),
-        tx.member.updateMany({ data: { income: ZERO, recharge: ZERO } }),
-        tx.pEIWAN.updateMany({ data: { balance: ZERO } }),
-      ]);
+      await tx.dlmUser.updateMany({ data: { income: ZERO, recharge: ZERO } });
 
       return {
         preCutoverWallets,
@@ -228,6 +232,7 @@ async function main() {
     return;
   }
 
+  assertLegacyWalletSchema();
   const completedSettlementRows = await prisma.individualTransaction.count({
     where: {
       timeCreatedAt: cutoverAt,

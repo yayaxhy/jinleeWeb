@@ -314,6 +314,8 @@ model Activity {
 }
 
 model DlmUser {
+  ownedLoyaltyGifts GiftLoyaltyOwner[]
+  bonusBalance             Decimal @default(0) @db.Decimal(19, 4)
   dlmId                     String                 @id
   discordUserId             String?                @unique
   discordDisplayName        String?
@@ -339,7 +341,7 @@ model DlmUser {
   createdAt                 DateTime               @default(now())
   updatedAt                 DateTime               @updatedAt
 
-  member                  Member?                 @relation("DlmUserMember", fields: [discordUserId], references: [discordUserId], onDelete: SetNull)
+  member                  Member?                 @relation("DlmUserMember")
   accountBindings         AccountBinding[]
   authLoginEvents         AuthLoginEvent[]
   wechatProgramSessions   WechatProgramSession[]
@@ -627,15 +629,13 @@ model AssetTransferAudit {
 }
 
 model Member {
-  // Primary key is the Discord user id
+  // Existing Discord-scoped records keep this key across the cutover.
   discordUserId String       @id
+  // The insert trigger resolves a verified owner or creates a zero-balance account.
+  dlmId         String       @unique @default(dbgenerated())
   status        MemberStatus @default(LAOBAN)
-
-  // Money
-  totalBalance Decimal @default(0) @db.Decimal(19, 4)
-  income       Decimal @default(0) @db.Decimal(19, 4)
-  recharge     Decimal @default(0) @db.Decimal(19, 4)
-  totalSpent   Decimal @default(0) @db.Decimal(19, 4)
+  birthday      DateTime?    @db.Date
+  avatarUrl     String?
 
   // Payout rate (user receives this share of gross), default 75%
   commissionRate     Decimal @default(0.75) @db.Decimal(7, 6)
@@ -710,8 +710,7 @@ model Member {
   // Immutable-style Discord handle (the current username, without @).
   discordUsername   String?
 
-  // Optional app-level identity shared by web and mini program clients.
-  dlmUser DlmUser? @relation("DlmUserMember")
+  dlmUser DlmUser @relation("DlmUserMember", fields: [dlmId], references: [dlmId], onDelete: NoAction, onUpdate: Cascade)
 
   // Order request logs/clicks
   orderRequestsCreated          OrderRequestLog[]   @relation("OrderRequestOwner")
@@ -751,7 +750,7 @@ model Blacklist {
 model LoyaltyPoint {
   discordUserId String   @id
   dlmId         String?  @unique
-  points        Decimal  @default(0) @db.Decimal(19, 4)
+  points        Decimal  @default(0) @db.Decimal(19, 4) @ignore
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -1265,6 +1264,7 @@ model InteractionLog {
 }
 
 model Gift {
+  loyaltyOwners GiftLoyaltyOwner[]
   GiftName      String   @id
   price         Decimal? @db.Decimal(19, 4)
   url_link      String?
@@ -1289,6 +1289,7 @@ model GiftImage {
 }
 
 model GiftAudit {
+  giverFromBonus           Decimal @default(0) @db.Decimal(19, 4)
   id                      String   @id @default(cuid())
   auditVersion            Int      @default(1) // v1 lacks complete applied-effect facts; only new writes use v2
   giverDlmId              String?
@@ -1422,6 +1423,9 @@ model GiftAuditReviewNote {
 }
 
 model OrderDiscountAudit {
+  incomeDelta              Decimal @default(0) @db.Decimal(19, 4)
+  bonusBalanceDelta        Decimal @default(0) @db.Decimal(19, 4)
+  totalSpentReduction      Decimal @default(0) @db.Decimal(19, 4)
   id                    String   @id @default(cuid())
   orderId               String   @unique
   auditVersion          Int      @default(1)
@@ -1446,6 +1450,7 @@ model OrderDiscountAudit {
 }
 
 model OrderAudit {
+  hostFromBonus            Decimal @default(0) @db.Decimal(19, 4)
   id                            String   @id @default(cuid())
   orderId                       String   @unique
   paymentTransactionId          String   @unique
@@ -1889,7 +1894,6 @@ model PEIWAN {
   baseCommissionRate Decimal @default(0.75) @db.Decimal(7, 6)
 
   totalEarn             Decimal      @default(0) @db.Decimal(19, 4)
-  balance               Decimal      @default(0) @db.Decimal(19, 4)
   MP_url                String?
   voicePreviewUrl       String?
   voicePreviewFilename  String?
@@ -2273,6 +2277,10 @@ model HeartCounter {
 }
 
 model RedEnvelope {
+  creatorDlmId     String?
+  bonusPool                Decimal @default(0) @db.Decimal(19, 4)
+  originalBonus            Decimal @default(0) @db.Decimal(19, 4)
+  spendExtra               Decimal @default(0) @db.Decimal(19, 4)
   id               String             @id @default(cuid())
   creatorId        String
   totalAmount      Decimal            @db.Decimal(19, 4)
@@ -2293,6 +2301,8 @@ model RedEnvelope {
   incomePool       Decimal            @db.Decimal(19, 4)
   rechargePool     Decimal            @db.Decimal(19, 4)
   claims           RedEnvelopeClaim[]
+
+  @@index([creatorDlmId])
 
   @@index([status, expiresAt])
   @@index([keyword, status, channelId, expiresAt])
@@ -2767,6 +2777,8 @@ model PointShopCartItem {
   /// Snapshot alongside the cart price so edits cannot mix old price/new effect.
   voucherRuleSnapshot Json?
   couponExpireDaysSnapshot Int?
+  /// Private checkout comparison only. Never expose this token in the catalog.
+  availabilitySnapshot String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -2827,6 +2839,7 @@ model PointShopOrderItem {
 }
 
 model PointShopGrant {
+  subsidyHold              Decimal @default(0) @db.Decimal(19, 4)
   id                 String                  @id @default(cuid())
   orderId            String
   orderItemId        String
@@ -3271,4 +3284,141 @@ model OrderReceiptDelivery {
 
   @@id([orderId, recipientId, position])
   @@index([nextAttemptAt, orderId])
+}
+
+
+// Business dates use the Europe/Berlin calendar. Audit timestamps stay UTC.
+model LoyaltyProgram {
+  id           Int      @id
+  launchedAt   DateTime
+  introEndsAt  DateTime
+  historyFrom  DateTime
+}
+
+// Rule numbers are stable from draft to publication. Only scheduling metadata
+// can change once published. Dates are Berlin calendar dates, not UTC instants.
+model LoyaltyRule {
+  id          Int      @id @default(autoincrement())
+  series      String
+  kind        String
+  status      String   @default("DRAFT")
+  name        String
+  settings    Json
+  startsOn    String
+  endsOn      String?
+  stopBefore  String?
+  revision    Int      @default(1)
+  basedOn     Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, kind, startsOn])
+  @@index([series, startsOn])
+}
+
+// No cascading account relation: the original actor, target and receipt
+// must survive later account merges. Use the ledger to find the current owner.
+model LoyaltyOperation {
+  id           String   @id
+  actor        String
+  module       String
+  action       String
+  subject      String
+  reason       String
+  status       String
+  fingerprint  String
+  before       Json?
+  after        Json?
+  result       Json
+  related      String?
+  corrects     String?  @unique
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt, id])
+  @@index([module, action, createdAt])
+  @@index([subject, createdAt])
+}
+
+model LoyaltySpend {
+  // Snapshot of the rule IDs, thresholds and multipliers applied at posting.
+  policy          Json
+  vipLevel        Int?
+  initialPaid     Decimal? @db.Decimal(19, 4)
+  firstAward      Decimal? @db.Decimal(19, 4)
+  firstCatchUp    Decimal? @db.Decimal(19, 4)
+  sourceKey       String   @id
+  dlmId           String
+  businessDay     String
+  sourceOwner     String // immutable daily activity group across wallet merges
+  eligiblePaid    Decimal  @db.Decimal(19, 4)
+  vipRate         Decimal  @db.Decimal(8, 4)
+  coupon          Boolean
+  weekendEligible Boolean
+  awarded         Decimal  @db.Decimal(19, 4)
+  reversed        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  @@index([dlmId, businessDay, reversed])
+  @@index([businessDay, sourceOwner])
+}
+
+/// Immutable cutover evidence only. Never used to determine live balances.
+model LegacyMemberAssetSnapshot {
+  memberKey     String   @id
+  dlmId         String?
+  profileDlmId  String   @unique
+  pointsDlmId   String?
+  income        Decimal  @db.Decimal(19, 4)
+  recharge      Decimal  @db.Decimal(19, 4)
+  totalBalance  Decimal  @db.Decimal(19, 4)
+  totalSpent    Decimal  @db.Decimal(19, 4)
+  points        Decimal? @db.Decimal(19, 4)
+  peiwanId      Int?
+  peiwanBalance Decimal? @db.Decimal(19, 4)
+  dlmPoints     Decimal? @db.Decimal(19, 4)
+  capturedAt    DateTime @default(now())
+
+  @@ignore
+}
+
+/// Cutover evidence only. The opening entry follows its current owner, but
+/// this original DLM identity remains fixed after a later account merge.
+model LegacyLoyaltySource {
+  sourceKey     String @id
+  originalDlmId String
+  openingId     BigInt
+  opening       LoyaltyLedger @relation(fields: [openingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([openingId])
+}
+
+model LoyaltyLedger {
+  recordedOwner  String?
+  /// The actual qualifying payment, daily total and coupon state at posting.
+  postingFacts   Json?
+  openingSources LegacyLoyaltySource[]
+  openingMirror Decimal? @db.Decimal(19, 4)
+  id            BigInt   @id @default(autoincrement())
+  dlmId         String
+  reason        String
+  sourceKey     String?
+  delta         Decimal  @db.Decimal(19, 4)
+  balanceBefore Decimal  @db.Decimal(19, 4)
+  balanceAfter  Decimal  @db.Decimal(19, 4)
+  createdAt     DateTime @default(now())
+
+  @@index([dlmId, id])
+  @@index([createdAt, id])
+  @@index([sourceKey])
+}
+
+model GiftLoyaltyOwner {
+  giftName String
+  dlmId    String
+  gift     Gift    @relation(fields: [giftName], references: [GiftName], onDelete: Cascade, onUpdate: Cascade)
+  owner    DlmUser @relation(fields: [dlmId], references: [dlmId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@id([giftName, dlmId])
+  @@unique([giftName])
+  @@index([dlmId])
 }

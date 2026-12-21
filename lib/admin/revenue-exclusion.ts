@@ -68,8 +68,8 @@ export async function resolveRevenueExclusions(
 
   for (const row of matches) {
     const displayName =
-      row.discordDisplayName?.trim() ||
       row.member?.serverDisplayName?.trim() ||
+      row.discordDisplayName?.trim() ||
       row.wechatDisplayName?.trim() ||
       '未知用户';
 

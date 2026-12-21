@@ -33,6 +33,7 @@ export default async function PointShopPage() {
       imageUrl: item.imageUrl,
       pointsCost: decToString(item.pointsCost),
       stock: item.stock,
+      maxQuantity: item.maxQuantity,
       deliveryType: item.deliveryType,
       balanceCreditAmount: decToString(item.balanceCreditAmount),
       voucherRule: item.voucherRule,

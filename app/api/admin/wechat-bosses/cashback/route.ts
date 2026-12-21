@@ -2,6 +2,7 @@ import { getSiteCopy } from "@/lib/site-copy-server";
 import { NextRequest, NextResponse } from 'next/server';
 import { isAdminDiscordId } from '@/lib/admin';
 import { giftManualWechatBoss } from '@/lib/manual-wechat-boss';
+import { normalizeManualWechatRequestId } from '@/lib/manual-wechat-request';
 import { GuildNotificationEvent } from '@prisma/client';
 import { publishGuildNotification } from '@/lib/notification-center';
 import { getServerSession } from '@/lib/session';
@@ -14,8 +15,9 @@ export async function POST(request: NextRequest) {
   }
   try {
     const body = await request.json();
+    const requestId = normalizeManualWechatRequestId(body?.requestId);
     const result = await giftManualWechatBoss({
-      requestId: String(body?.requestId ?? ''),
+      requestId,
       operatorDiscordId: session.discordId,
       dlmId: String(body?.dlmId ?? ''),
       amount: body?.amount,
@@ -28,8 +30,8 @@ export async function POST(request: NextRequest) {
         title: copy("site.app.api.admin.wechat.bosses.cashback.route.1f323e4eedfb"),
         body: copy("site.app.api.admin.wechat.bosses.cashback.route.591ba151fd10", {value1: String(String(result.result.amount ?? body?.amount ?? '')), value2: String(body?.reason ? `（${String(body.reason).slice(0, 40)}）` : '')}),
         href: '/console?tab=wallet',
-        dedupeKey: `manual-gift:${String(body?.requestId ?? '')}`,
-        details: { requestId: String(body?.requestId ?? ''), source: 'manual_wechat_gift' },
+        dedupeKey: `manual-gift:${requestId}`,
+        details: { requestId, source: 'manual_wechat_gift' },
       });
     } catch (notificationError) {
       // The balance mutation is already durable; notification failure must not

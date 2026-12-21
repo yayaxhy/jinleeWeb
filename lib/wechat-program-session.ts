@@ -2,14 +2,13 @@ import { hasCurrentWechatProgramBinding } from './session-validation';
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { dlmUserWithMember } from './dlm-user';
 
 const WECHAT_PROGRAM_SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 const sessionWithDlmUser = {
   dlmUser: {
-    include: {
-      member: true,
-    },
+    include: dlmUserWithMember,
   },
   providerAccount: true,
 } satisfies Prisma.WechatProgramSessionInclude;

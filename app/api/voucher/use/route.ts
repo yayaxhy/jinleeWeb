@@ -2,6 +2,7 @@ import { renderSiteCopy } from "@/lib/site-copy-server";
 import { NextResponse } from 'next/server';
 import { CouponStatus, LotteryStatus, PointShopDeliveryStatus, PointShopDeliveryType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { resolveTargetDiscordId } from '@/lib/peiwan/resolveTargetDiscordId';
 import { getCurrentDlmUser } from '@/lib/current-dlm-user';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { resolveSpecialVoucher } from '@/lib/voucher';
@@ -35,30 +36,6 @@ class InternalApiError extends Error {
     this.status = status;
   }
 }
-
-const resolveTargetDiscordId = async (raw: string | undefined | null) => {
-  const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (!trimmed) return null;
-
-  // Try discord id first
-  const member = await prisma.member.findUnique({
-    where: { discordUserId: trimmed },
-    select: { discordUserId: true },
-  });
-  if (member) return member.discordUserId;
-
-  // Try peiwanId numeric lookup
-  const numeric = Number(trimmed);
-  if (Number.isInteger(numeric) && numeric > 0) {
-    const peiwan = await prisma.pEIWAN.findUnique({
-      where: { PEIWANID: numeric },
-      select: { discordUserId: true },
-    });
-    if (peiwan?.discordUserId) return peiwan.discordUserId;
-  }
-
-  return null;
-};
 
 const INTERNAL_HOST = process.env.INTERNAL_API_HOST ?? '127.0.0.1';
 const INTERNAL_PORT = process.env.INTERNAL_API_PORT;

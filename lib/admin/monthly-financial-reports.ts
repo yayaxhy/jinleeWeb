@@ -531,7 +531,7 @@ async function loadMonthlyRevenueData(params: {
     zpayRows,
     stripeRows,
     wechatNativeRows,
-    memberRows,
+    memberWalletRows,
     commissionRows,
     giftAuditRows,
     orderRows,
@@ -571,12 +571,12 @@ async function loadMonthlyRevenueData(params: {
         dlmId: true,
         discordUserId: true,
         discordDisplayName: true,
+        member: { select: { serverDisplayName: true } },
         wechatDisplayName: true,
         recharge: true,
         income: true,
         totalBalance: true,
         totalSpent: true,
-        member: { select: { totalBalance: true } },
       },
     }),
     prisma.commission.findMany({ where: { createdAt: { gte: start, lt: end } }, orderBy: { createdAt: 'desc' } }),
@@ -768,13 +768,13 @@ async function loadMonthlyRevenueData(params: {
   const wechatNativeTotal = decimalSum(wechatNativeRows, 'rechargeAmount');
   const netRecharge = rechargeTotal.sub(withdrawTotal);
 
-  const effectiveMemberRows = memberRows.map((row) => ({
-    ...row,
-    totalBalance: row.member?.totalBalance ?? row.totalBalance,
+  const memberRows = memberWalletRows.map(({ member, ...wallet }) => ({
+    ...wallet,
+    discordDisplayName: member?.serverDisplayName?.trim() || wallet.discordDisplayName,
   }));
-  const memberRechargeTotal = decimalSum(effectiveMemberRows, 'recharge');
-  const memberIncomeTotal = decimalSum(effectiveMemberRows, 'income');
-  const memberBalanceTotal = decimalSum(effectiveMemberRows, 'totalBalance');
+  const memberRechargeTotal = decimalSum(memberRows, 'recharge');
+  const memberIncomeTotal = decimalSum(memberRows, 'income');
+  const memberBalanceTotal = decimalSum(memberRows, 'totalBalance');
   const commissionTotal = decimalSum(commissionRows, 'feeAmount');
 
   const giftGross = decimalSum(giftAuditRows, 'gross');
@@ -946,7 +946,7 @@ async function loadMonthlyRevenueData(params: {
       zpayRows,
       stripeRows,
       wechatNativeRows,
-      memberRows: effectiveMemberRows,
+      memberRows,
       commissionRows,
       giftAuditRows,
       orderRows,
@@ -2250,7 +2250,6 @@ const getWalletBalancesAtMonthEnd = async (end: Date) => {
         discordUserId: true,
         createdAt: true,
         totalBalance: true,
-        member: { select: { totalBalance: true } },
       },
     }),
     prisma.individualTransaction.findMany({
@@ -2265,13 +2264,11 @@ const getWalletBalancesAtMonthEnd = async (end: Date) => {
     }),
   ]);
   const byDlmId = new Map(users.map((user) => [user.dlmId, user]));
-  const byDiscordId = new Map(users.filter((user) => user.discordUserId).map((user) => [user.discordUserId!, user]));
-  const closing = new Map(users.map((user) => [user.dlmId, dec(user.member?.totalBalance ?? user.totalBalance)]));
+  const closing = new Map(users.map((user) => [user.dlmId, dec(user.totalBalance)]));
   const transactionsByUser = new Map<string, typeof laterTransactions>();
 
   for (const transaction of laterTransactions) {
-    const user = (transaction.dlmId && byDlmId.get(transaction.dlmId))
-      || (transaction.discordId && byDiscordId.get(transaction.discordId));
+    const user = transaction.dlmId && byDlmId.get(transaction.dlmId);
     if (!user) throw new Error('存在无法归属用户的月末后钱包流水，不能确认月结。');
     const rows = transactionsByUser.get(user.dlmId) ?? [];
     rows.push(transaction);

@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { boundGiftOwnerView, giftOwnerView, giftOwnerSelection } from '@/lib/gift-loyalty-owner';
 import { prisma } from '@/lib/prisma';
 import { getServerSession } from '@/lib/session';
-import { canManageGifts } from '@/lib/admin';
+import { canManageGifts, canManagePointShop } from '@/lib/admin';
 import { GiftAdminManager } from '@/components/admin/GiftAdminManager';
 import { DiscordGiftMenuManager } from '@/components/admin/DiscordGiftMenuManager';
 
@@ -18,6 +19,7 @@ export default async function AdminGiftManagementPage({ searchParams }: {
     redirect('/');
   }
 
+  const canBind=canManagePointShop(session.discordId);
   const menuTab = (await searchParams).tab === 'discord-menu';
   const gifts = menuTab ? [] : await prisma.gift.findMany({
     select: {
@@ -27,6 +29,7 @@ export default async function AdminGiftManagementPage({ searchParams }: {
       rate: true,
       active: true,
       staffOnlyGift: true,
+      loyaltyOwners: { select: giftOwnerSelection },
       giftImage: { select: { fileName: true, category: true } },
     },
     orderBy: { GiftName: 'asc' },
@@ -34,8 +37,16 @@ export default async function AdminGiftManagementPage({ searchParams }: {
 
   type GiftRecord = (typeof gifts)[number];
 
-  const initialGifts = gifts.map((gift: GiftRecord) => ({
+  const missingNames = new Map<string, ReturnType<typeof boundGiftOwnerView>>();
+  for (const gift of canBind ? gifts : []) {
+    const binding = gift.loyaltyOwners[0];
+    if (binding?.owner.discordUserId && !binding.owner.member?.serverDisplayName?.trim() && !missingNames.has(binding.dlmId)) {
+      missingNames.set(binding.dlmId, boundGiftOwnerView(gift.loyaltyOwners));
+    }
+  }
+  const initialGifts = await Promise.all(gifts.map(async (gift: GiftRecord) => ({
     name: gift.GiftName,
+    ...(canBind ? await missingNames.get(gift.loyaltyOwners[0]?.dlmId) ?? giftOwnerView(gift.loyaltyOwners) : giftOwnerView([])),
     price: gift.price?.toString() ?? '',
     urlLink: gift.url_link ?? '',
     rate: gift.rate?.toString() ?? '',
@@ -43,7 +54,7 @@ export default async function AdminGiftManagementPage({ searchParams }: {
     staffOnlyGift: gift.staffOnlyGift,
     category: gift.giftImage?.category ?? '默认',
     imageUrl: gift.giftImage?.fileName ? `/gift-wall/${gift.giftImage.fileName}` : null,
-  }));
+  })));
 
   return (
     <section className="min-w-0">
@@ -77,7 +88,7 @@ export default async function AdminGiftManagementPage({ searchParams }: {
             图片将保存到本地目录并用于礼物墙展示，支持 jpg / png / gif。
           </p>
           <p className="text-xs text-white/60">如果不需要上架礼物墙，则不需要上传图片。</p>
-          <GiftAdminManager initialGifts={initialGifts} endpoint="/api/admin/gifts" />
+          <GiftAdminManager canBind={canBind} initialGifts={initialGifts} endpoint="/api/admin/gifts" />
           </>}
         </div>
       </div>

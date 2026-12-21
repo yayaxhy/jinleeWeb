@@ -326,7 +326,7 @@ export async function GET(request: NextRequest) {
     zpayRows,
     stripeRows,
     wechatNativeRows,
-    memberRows,
+    memberWalletRows,
     commissionRows,
     giftAuditRows,
     orderRows,
@@ -359,6 +359,7 @@ export async function GET(request: NextRequest) {
         dlmId: true,
         discordUserId: true,
         discordDisplayName: true,
+        member: { select: { serverDisplayName: true } },
         wechatDisplayName: true,
         recharge: true,
         income: true,
@@ -481,6 +482,10 @@ export async function GET(request: NextRequest) {
   const wechatNativeTotal = decimalSum(wechatNativeRows, 'rechargeAmount');
   const netRecharge = rechargeTotal.sub(withdrawTotal);
 
+  const memberRows = memberWalletRows.map(({ member, ...wallet }) => ({
+    ...wallet,
+    discordDisplayName: member?.serverDisplayName?.trim() || wallet.discordDisplayName,
+  }));
   const memberRechargeTotal = decimalSum(memberRows, 'recharge');
   const memberIncomeTotal = decimalSum(memberRows, 'income');
   const memberBalanceTotal = decimalSum(memberRows, 'totalBalance');

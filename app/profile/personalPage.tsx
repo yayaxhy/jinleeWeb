@@ -197,8 +197,10 @@ export default async function Profile(props: ProfilePageProps) {
   const { dlmUser, dlmId, discordUserId } = currentUser;
   const member = discordUserId
       ? await prisma.member.findUnique({
-        where: { discordUserId },
-        include: {
+        where: { dlmId, discordUserId },
+        select: {
+          serverDisplayName: true, avatarUrl: true, status: true,
+          commissionRate: true, baseCommissionRate: true,
           peiwan: {
             include: {
               gameProfiles: {
@@ -222,8 +224,8 @@ export default async function Profile(props: ProfilePageProps) {
   const now = new Date();
   const level = peiwan?.level ?? '—';
   const displayName =
-    dlmUser.discordDisplayName ?? member?.serverDisplayName ?? dlmUser.wechatDisplayName ?? '微信用户';
-  const avatarUrl = dlmUser.discordAvatarUrl ?? dlmUser.wechatAvatarUrl ?? undefined;
+    member?.serverDisplayName ?? dlmUser.discordDisplayName ?? dlmUser.wechatDisplayName ?? '微信用户';
+  const avatarUrl = member?.avatarUrl ?? dlmUser.discordAvatarUrl ?? dlmUser.wechatAvatarUrl ?? undefined;
   const avatarLetter = displayName?.[0]?.toUpperCase?.() ?? 'M';
   const primaryIdLabel = discordUserId ? 'Discord ID' : null;
   const primaryIdValue = discordUserId ?? null;
@@ -274,9 +276,6 @@ export default async function Profile(props: ProfilePageProps) {
     prisma.manualQuotaBatch.findMany({ where: { userId: quotaOwnerId } }),
     prisma.manualQuotaRestoration.findMany({ where: { userId: quotaOwnerId } }),
   ]) : Promise.resolve([[], []]);
-  const loyaltyPointPromise = prisma.loyaltyPoint.findFirst({
-    where: { dlmId },
-  });
   const peiwanReviewsPromise = isPeiwanMember && discordUserId
     ? prisma.peiwanReview.findMany({
         where: { peiwanDiscordId: discordUserId },
@@ -311,7 +310,7 @@ export default async function Profile(props: ProfilePageProps) {
     : Promise.resolve([]);
   const blacklistEntriesPromise: Promise<ProfileBlacklistEntry[]> = showPersonalisationTab && discordUserId
     ? prisma.blacklist.findMany({
-        where: { blockerId: discordUserId },
+        where: { blockerId: discordUserId, blocked: { dlmUser: { discordUserId: { not: null } } } },
         orderBy: { createdAt: 'desc' },
         select: {
           blockedId: true,
@@ -342,7 +341,6 @@ export default async function Profile(props: ProfilePageProps) {
     autoCommissionBuff,
     flowBuff,
     spendBuff,
-    loyaltyPoint,
     peiwanReviews,
     authoredPeiwanReviews,
     blacklistEntries,
@@ -355,7 +353,6 @@ export default async function Profile(props: ProfilePageProps) {
     autoCommissionBuffPromise,
     flowBuffPromise,
     spendBuffPromise,
-    loyaltyPointPromise,
     peiwanReviewsPromise,
     authoredPeiwanReviewsPromise,
     blacklistEntriesPromise,
@@ -382,8 +379,8 @@ export default async function Profile(props: ProfilePageProps) {
   const authoredPeiwanReviewItems = authoredPeiwanReviews.map((review) => ({
     id: review.id,
     peiwanName:
-      review.peiwan.peiwan?.serverDisplayName ??
       review.peiwan.serverDisplayName ??
+      review.peiwan.peiwan?.serverDisplayName ??
       review.peiwanName ??
       '未知陪玩',
     peiwanId: review.peiwan.peiwan?.PEIWANID ?? review.peiwanId ?? null,
@@ -392,7 +389,7 @@ export default async function Profile(props: ProfilePageProps) {
   }));
   const blacklistItems = blacklistEntries.map((entry) => ({
     discordUserId: entry.blockedId,
-    displayName: entry.blocked.peiwan?.serverDisplayName ?? entry.blocked.serverDisplayName ?? entry.blocked.discordUserId,
+    displayName: entry.blocked.serverDisplayName ?? entry.blocked.peiwan?.serverDisplayName ?? entry.blocked.discordUserId,
     statusLabel: entry.blocked.status === 'PEIWAN' ? '陪玩' : '老板',
     peiwanId: entry.blocked.peiwan?.PEIWANID ?? null,
     createdAtLabel: formatUtcDate(entry.createdAt),
@@ -427,15 +424,15 @@ export default async function Profile(props: ProfilePageProps) {
   const prevPage = Math.max(1, currentPage - 1);
   const nextPage = Math.min(totalPages, currentPage + 1);
 
-  const totalBalanceValue = member?.totalBalance ?? dlmUser.totalBalance;
-  const balanceValue = member?.income ?? dlmUser.income;
-  const totalSpentAmount = member?.totalSpent ?? dlmUser.totalSpent;
+  const totalBalanceValue = dlmUser.totalBalance;
+  const balanceValue = dlmUser.income;
+  const totalSpentAmount = dlmUser.totalSpent;
   const stats = [
     { label: '账户余额', value: totalBalanceValue },
     { label: '可提现余额', value: balanceValue },
     { label: '累计消费', value: totalSpentAmount },
     { label: '累计流水', value: peiwan?.totalEarn ?? null },
-    { label: '点了么积分', value: loyaltyPoint?.points ?? dlmUser.loyaltyPoints ?? 0 },
+    { label: '点了么积分', value: dlmUser.loyaltyPoints ?? 0 },
   ];
 
   const totalSpentValue = parseNumeric(totalSpentAmount) ?? 0;
@@ -659,11 +656,15 @@ export default async function Profile(props: ProfilePageProps) {
         </div>
       )}
       {item.label === '点了么积分' && (
-        <div className="pt-2">
+        <div className="flex flex-wrap gap-2 pt-2">
           <Link
             href="/profile/point-shop"
             className="px-4 py-2 rounded-full border border-black/10 text-xs uppercase tracking-[0.4em] transition hover:border-[#f8c84a] hover:bg-[#f8c84a]/12 hover:text-[#c18400]"
           ><SiteText copyKey="site.app.profile.personalpage.6d423aa04d58" /></Link>
+          <Link
+            href="/profile/loyalty"
+            className="rounded-full border border-black/10 px-4 py-2 text-xs tracking-wider transition hover:border-[#f8c84a] hover:bg-[#f8c84a]/12 hover:text-[#c18400]"
+          >积分明细</Link>
         </div>
       )}
     </div>

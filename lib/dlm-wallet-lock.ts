@@ -42,7 +42,7 @@ export async function lockDlmWalletsTx(
   }
   for (const discordUserId of [...discordOwners.keys()].sort()) {
     const [locked] = await tx.$queryRaw<Array<{ discordUserId: string }>>`
-      SELECT "discordUserId" FROM "Member" WHERE "discordUserId" = ${discordUserId} FOR UPDATE
+      SELECT "discordUserId" FROM "Member" WHERE "discordUserId" = ${discordUserId} AND "dlmId" = ${discordOwners.get(discordUserId)!} FOR UPDATE
     `;
     if (!locked || locked.discordUserId !== discordUserId) throw new DlmWalletIdentityChangedError();
   }

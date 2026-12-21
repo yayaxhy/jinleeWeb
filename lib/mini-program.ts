@@ -19,7 +19,6 @@ import {
 } from '@prisma/client';
 import { QUOTATION_CODE_LABEL, QUOTATION_CODE_TO_FIELD, type QuotationCodeValue } from '@/constants/peiwan';
 import { type CurrentDlmUser } from '@/lib/current-dlm-user';
-import { ensureDlmUserForDiscordMember } from '@/lib/dlm-user';
 import { postInternalBot } from '@/lib/internal-bot';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { prisma } from '@/lib/prisma';
@@ -43,15 +42,28 @@ const QUOTATION_CODE_BY_LABEL = Object.fromEntries(
   Object.entries(QUOTATION_LABEL_BY_CODE).map(([code, label]) => [label.toLowerCase(), code]),
 ) as Record<string, QuotationCodeValue>;
 
+// Public/small-program lookups must not load wallet, birthday or binding details.
+const miniProfile = {
+  select: {
+    dlmId: true,
+    discordUserId: true,
+    discordDisplayName: true,
+    wechatDisplayName: true,
+    discordAvatarUrl: true,
+    wechatAvatarUrl: true,
+    member: { select: { serverDisplayName: true, avatarUrl: true, status: true } },
+  },
+} satisfies Prisma.DlmUserDefaultArgs;
+
 type DispatchWithRelations = Prisma.DispatchRequestGetPayload<{
   include: {
-    ownerDlmUser: { include: { member: true } };
+    ownerDlmUser: typeof miniProfile;
     candidates: {
       include: {
-        workerDlmUser: { include: { member: true } };
+        workerDlmUser: typeof miniProfile;
         peiwan: {
           include: {
-            member: { include: { receivedPeiwanReviews: true } };
+            member: { select: { serverDisplayName: true, receivedPeiwanReviews: true } };
             gameProfiles: true;
           };
         };
@@ -64,8 +76,8 @@ type CandidateWithRelations = DispatchWithRelations['candidates'][number];
 
 type ConversationWithRelations = Prisma.MiniConversationGetPayload<{
   include: {
-    userA: { include: { member: true } };
-    userB: { include: { member: true } };
+    userA: typeof miniProfile;
+    userB: typeof miniProfile;
     linkedOrder: { select: { displayNo: true; status: true } };
     messages: true;
   };
@@ -73,8 +85,8 @@ type ConversationWithRelations = Prisma.MiniConversationGetPayload<{
 
 type ConversationSummary = Prisma.MiniConversationGetPayload<{
   include: {
-    userA: { include: { member: true } };
-    userB: { include: { member: true } };
+    userA: typeof miniProfile;
+    userB: typeof miniProfile;
     linkedOrder: { select: { displayNo: true; status: true } };
     messages: true;
   };
@@ -103,6 +115,7 @@ function displayNameForUser(
   user:
     | {
         dlmId: string;
+        discordUserId: string | null;
         discordDisplayName?: string | null;
         wechatDisplayName?: string | null;
         member?: { serverDisplayName?: string | null } | null;
@@ -111,8 +124,7 @@ function displayNameForUser(
     | undefined,
 ) {
   return (
-    user?.discordDisplayName?.trim() ||
-    user?.member?.serverDisplayName?.trim() ||
+    (user?.discordUserId && (user.member?.serverDisplayName?.trim() || user.discordDisplayName?.trim())) ||
     user?.wechatDisplayName?.trim() ||
     (user?.dlmId ? `用户 ${user.dlmId}` : '未知用户')
   );
@@ -180,8 +192,8 @@ function serializeCandidate(candidate: CandidateWithRelations) {
   const peiwan = candidate.peiwan;
   const name =
     candidate.workerDisplayName?.trim() ||
-    peiwan.serverDisplayName?.trim() ||
     peiwan.member?.serverDisplayName?.trim() ||
+    peiwan.serverDisplayName?.trim() ||
     displayNameForUser(candidate.workerDlmUser) ||
     `陪玩 #${peiwan.PEIWANID}`;
   const quoteOptions = getQuoteOptions(peiwan as unknown as Record<string, unknown>);
@@ -256,13 +268,13 @@ async function getWechatOpenId(dlmId: string) {
 }
 
 const dispatchInclude = {
-  ownerDlmUser: { include: { member: true } },
+  ownerDlmUser: miniProfile,
   candidates: {
     include: {
-      workerDlmUser: { include: { member: true } },
+      workerDlmUser: miniProfile,
       peiwan: {
         include: {
-          member: { include: { receivedPeiwanReviews: true } },
+          member: { select: { serverDisplayName: true, receivedPeiwanReviews: true } },
           gameProfiles: true,
         },
       },
@@ -351,8 +363,7 @@ async function resolveCurrentPeiwan(currentUser: CurrentDlmUser) {
   if (!currentUser.discordUserId) return null;
 
   return prisma.pEIWAN.findUnique({
-    where: { discordUserId: currentUser.discordUserId },
-    include: { member: true },
+    where: { discordUserId: currentUser.discordUserId, member: { dlmId: currentUser.dlmId } },
   });
 }
 
@@ -420,10 +431,10 @@ export async function grabDispatchRequest(currentUser: CurrentDlmUser, dispatchI
           status: DispatchCandidateStatus.ACTIVE,
         },
         include: {
-          workerDlmUser: { include: { member: true } },
+          workerDlmUser: miniProfile,
           peiwan: {
             include: {
-              member: { include: { receivedPeiwanReviews: true } },
+              member: { select: { serverDisplayName: true, receivedPeiwanReviews: true } },
               gameProfiles: true,
             },
           },
@@ -487,7 +498,7 @@ export async function selectDispatchCandidate(
       where: { id: candidateId },
       include: {
         request: true,
-        peiwan: { include: { member: true } },
+        peiwan: { include: { member: { select: { dlmId: true } } } },
       },
     });
     if (!candidate || candidate.dispatchRequestId !== dispatchId) {
@@ -516,7 +527,8 @@ export async function selectDispatchCandidate(
     if (candidate.request.status !== DispatchRequestStatus.OPEN || candidate.request.expiresAt <= new Date()) {
       throw new Error('派单已关闭。');
     }
-    if (!candidate.workerDiscordUserId) {
+    if (!candidate.workerDiscordUserId || candidate.workerDiscordUserId !== candidate.peiwan.discordUserId ||
+        (candidate.workerDlmId && candidate.workerDlmId !== candidate.peiwan.member.dlmId)) {
       throw new Error('该陪玩尚未绑定 Discord，暂不能创建订单。');
     }
 
@@ -687,8 +699,8 @@ function serializeConversationSummary(conversation: ConversationSummary, current
     id: conversation.id,
     peerId: peer?.dlmId ?? 'system',
     peerName: peer ? displayNameForUser(peer) : isSupport ? '公会客服' : '机器人通知',
-    peerRole: peer?.member?.status === MemberStatus.PEIWAN ? '陪玩' : isSupport ? '客服' : conversation.type === MiniConversationType.SYSTEM ? '系统' : '用户',
-    peerAvatarUrl: peer?.wechatAvatarUrl ?? peer?.discordAvatarUrl ?? null,
+    peerRole: peer?.discordUserId && peer.member?.status === MemberStatus.PEIWAN ? '陪玩' : isSupport ? '客服' : conversation.type === MiniConversationType.SYSTEM ? '系统' : '用户',
+    peerAvatarUrl: (peer?.discordUserId ? peer.member?.avatarUrl ?? peer.discordAvatarUrl : null) ?? peer?.wechatAvatarUrl ?? null,
     linkedOrder: conversation.linkedOrder ? `订单 #${conversation.linkedOrder.displayNo}` : isSupport ? '客服会话' : conversation.type === MiniConversationType.SYSTEM ? '系统通知' : '未下单聊天',
     adminWatched: conversation.adminWatched,
     unread,
@@ -710,8 +722,8 @@ export async function listConversations(currentUser: CurrentDlmUser) {
       OR: [{ userAId: currentUser.dlmId }, { userBId: currentUser.dlmId }],
     },
     include: {
-      userA: { include: { member: true } },
-      userB: { include: { member: true } },
+      userA: miniProfile,
+      userB: miniProfile,
       linkedOrder: { select: { displayNo: true, status: true } },
       messages: {
         orderBy: { createdAt: 'desc' },
@@ -742,8 +754,8 @@ export async function getConversation(currentUser: CurrentDlmUser, conversationI
   const conversation = await prisma.miniConversation.findUnique({
     where: { id: conversationId },
     include: {
-      userA: { include: { member: true } },
-      userB: { include: { member: true } },
+      userA: miniProfile,
+      userB: miniProfile,
       linkedOrder: { select: { displayNo: true, status: true } },
       messages: {
         orderBy: { createdAt: 'asc' },
@@ -770,17 +782,14 @@ export async function startConversation(currentUser: CurrentDlmUser, payload: Re
   if (!peerDlmId && Number.isInteger(peiwanId) && peiwanId > 0) {
     const peiwan = await prisma.pEIWAN.findUnique({
       where: { PEIWANID: peiwanId },
-      include: { member: true },
+      select: { member: { select: { dlmId: true } } },
     });
     if (!peiwan) {
       return { ok: false, status: 404, error: copy("site.lib.mini.program.276bfd8f1632") };
     }
 
-    const ensured = await ensureDlmUserForDiscordMember({
-      discordUserId: peiwan.discordUserId,
-      displayName: peiwan.serverDisplayName ?? peiwan.member.serverDisplayName,
-    });
-    peerDlmId = ensured.dlmId;
+    // Viewing a peer is never a login or a request to create a new identity.
+    peerDlmId = peiwan.member.dlmId;
   }
 
   if (!peerDlmId || peerDlmId === currentUser.dlmId) {
@@ -789,7 +798,7 @@ export async function startConversation(currentUser: CurrentDlmUser, payload: Re
 
   const peer = await prisma.dlmUser.findUnique({
     where: { dlmId: peerDlmId },
-    include: { member: true },
+    select: { dlmId: true },
   });
   if (!peer) {
     return { ok: false, status: 404, error: copy("site.lib.mini.program.1a04757d8865") };
@@ -822,8 +831,8 @@ export async function startConversation(currentUser: CurrentDlmUser, payload: Re
       },
     },
     include: {
-      userA: { include: { member: true } },
-      userB: { include: { member: true } },
+      userA: miniProfile,
+      userB: miniProfile,
       linkedOrder: { select: { displayNo: true, status: true } },
       messages: {
         orderBy: { createdAt: 'asc' },
@@ -864,8 +873,8 @@ export async function startSupportConversation(currentUser: CurrentDlmUser) {
       },
     },
     include: {
-      userA: { include: { member: true } },
-      userB: { include: { member: true } },
+      userA: miniProfile,
+      userB: miniProfile,
       linkedOrder: { select: { displayNo: true, status: true } },
       messages: { orderBy: { createdAt: 'asc' }, take: MESSAGE_TAKE_LIMIT },
     },

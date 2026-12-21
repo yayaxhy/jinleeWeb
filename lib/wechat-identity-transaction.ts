@@ -13,7 +13,7 @@ export async function lockWechatIdentitiesTx(tx: Prisma.TransactionClient, input
   const keys = new Set<string>();
   for (const unionId of input.unionIds ?? []) if (unionId) keys.add(`wechat:union:${unionId}`);
   for (const key of input.providerKeys ?? []) keys.add(`wechat:provider:${key.provider}:${key.providerUserId}`);
-  for (const key of [...keys].sort()) await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  for (const key of [...keys].sort()) await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 }
 
 export async function lockWechatOwnersTx(tx: Prisma.TransactionClient, dlmIds: string[]) {

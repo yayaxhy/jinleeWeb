@@ -61,8 +61,8 @@ export async function POST(request: Request) {
   });
 
   const orderDisplayName =
-    currentUser.dlmUser.discordDisplayName ??
     currentUser.dlmUser.member?.serverDisplayName ??
+    currentUser.dlmUser.discordDisplayName ??
     currentUser.dlmUser.wechatDisplayName ??
     currentUser.dlmId;
 

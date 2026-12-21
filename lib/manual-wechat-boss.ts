@@ -5,12 +5,16 @@ import {
   type DlmAdminOperation,
 } from '@prisma/client';
 import { generateDlmId } from '@/lib/dlm-id';
-import { applyDlmWalletDeltaTx, getDlmWalletSnapshotTx } from '@/lib/dlm-wallet';
+import { applyDlmWalletDeltaTx, getDlmWalletSnapshotTx, lockDlmWalletForUpdateTx } from '@/lib/dlm-wallet';
 import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import { prisma } from '@/lib/prisma';
 import { ManualWechatReversalError, reverseManualWechatBossRecharge } from '@/lib/manual-wechat-recharge-reversal';
+import { isManualRequestRace, MANUAL_WECHAT_REQUEST_CONFLICT, normalizeManualWechatRequestId } from './manual-wechat-request';
 
 const DEC = (value: Prisma.Decimal | number | string) => new Prisma.Decimal(value);
+
+const isUniqueConstraintError = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
 
 const asPositiveMoney = (value: unknown) => {
   const raw = String(value ?? '').trim();
@@ -70,13 +74,40 @@ const assertMatchingPositiveRecharge = (previous: DlmAdminOperation, expected: {
   }
 };
 
+type ManualRequest =
+  | { kind: 'create'; operatorDiscordId: string; wechatContact: string; displayName: string }
+  | { kind: 'gift'; operatorDiscordId: string; dlmId: string; amount: string; reason: ManualWechatGiftReason };
+
+// The request ID is unique across all admin actions. Validate the committed
+// receipt both on a normal retry and when a concurrent transaction won the race.
+function replayManualRequest(previous: DlmAdminOperation, expected: ManualRequest) {
+  const details = previous.details as Record<string, unknown> | null;
+  const result = previous.result as Record<string, unknown> | null;
+  const completed = previous.status === DlmAdminOperationStatus.COMPLETED;
+  const matches = expected.kind === 'create'
+    ? previous.type === DlmAdminOperationType.MANUAL_WECHAT_BOSS_CREATE &&
+      details?.wechatContact === expected.wechatContact && details.displayName === expected.displayName &&
+      (!completed || (result?.wechatContact === expected.wechatContact && result.displayName === expected.displayName))
+    : previous.type === DlmAdminOperationType.RECHARGE_CASHBACK &&
+      previous.dlmId === expected.dlmId && details?.reason === expected.reason &&
+      (!completed || result?.amount === expected.amount);
+  if (!matches || previous.sourceOperationId !== null || previous.operatorDiscordId !== expected.operatorDiscordId ||
+      (completed && result?.dlmId !== previous.dlmId)) {
+    throw new Error(MANUAL_WECHAT_REQUEST_CONFLICT);
+  }
+  if (!completed || !result) {
+    throw new Error(`该请求已${previous.status === DlmAdminOperationStatus.PENDING ? '提交处理中' : '失败'}，请刷新页面后重新提交。`);
+  }
+  return { result: result as { dlmId: string; amount?: string }, replayed: true };
+}
+
 export const createManualWechatBoss = async (params: {
   requestId: string;
   operatorDiscordId: string;
   wechatContact: string;
   displayName?: string | null;
 }) => {
-  const requestId = cleanText(params.requestId, 120);
+  const requestId = normalizeManualWechatRequestId(params.requestId);
   const operatorDiscordId = cleanText(params.operatorDiscordId, 32);
   const wechatContact = cleanText(params.wechatContact, 100);
   const displayName = cleanText(params.displayName, 100) || null;
@@ -84,13 +115,9 @@ export const createManualWechatBoss = async (params: {
     throw new Error('请填写老板微信号和老板备注名。');
   }
 
+  const expected = { kind: 'create', operatorDiscordId, wechatContact, displayName } as const;
   const previous = await prisma.dlmAdminOperation.findUnique({ where: { requestId } });
-  if (previous) {
-    if (previous.status === DlmAdminOperationStatus.COMPLETED && previous.result) {
-      return { result: previous.result as { dlmId?: string }, replayed: true };
-    }
-    throw new Error(`该请求已${previous.status === DlmAdminOperationStatus.PENDING ? '提交处理中' : '失败'}，请刷新页面后重新提交。`);
-  }
+  if (previous) return replayManualRequest(previous, expected);
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -123,8 +150,12 @@ export const createManualWechatBoss = async (params: {
       return resultPayload;
     });
     return { result, replayed: false };
-  } catch (error: any) {
-    if (error?.code === 'P2002') throw new Error('该微信标识已经绑定了一个老板账户。');
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      const winner = await prisma.dlmAdminOperation.findUnique({ where: { requestId } });
+      if (winner) return replayManualRequest(winner, expected);
+      throw new Error('该微信标识已经绑定了一个老板账户。');
+    }
     throw error;
   }
 };
@@ -154,7 +185,7 @@ export const rechargeManualWechatBoss = async (params: {
       result: { ...reversal.result, rechargeRequestId: reversal.result.requestId },
     };
   }
-  const requestId = cleanText(params.requestId, 120);
+  const requestId = normalizeManualWechatRequestId(params.requestId);
   const operatorDiscordId = cleanText(params.operatorDiscordId, 32);
   const dlmId = cleanText(params.dlmId, 100);
   const receiptAccount = cleanText(params.receiptAccount, 120);
@@ -189,7 +220,7 @@ export const rechargeManualWechatBoss = async (params: {
       });
       if (!boss) throw new Error('未找到该微信老板账户。');
 
-      await tx.$executeRaw`SELECT 1 FROM "DlmUser" WHERE "dlmId" = ${dlmId} FOR UPDATE`;
+      await lockDlmWalletForUpdateTx(tx, { dlmId });
       const before = await getDlmWalletSnapshotTx(tx, {
         dlmId,
         discordUserId: boss.dlmUser.discordUserId,
@@ -245,10 +276,10 @@ export const rechargeManualWechatBoss = async (params: {
       return resultPayload;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return { result, replayed: false };
-  } catch (error: any) {
+  } catch (error) {
     // The request ID is the idempotency key for a single staff action. This
     // also covers a double-click that reaches the database concurrently.
-    if (error?.code === 'P2002') {
+    if (isManualRequestRace(error)) {
       const racedRequest = await prisma.dlmAdminOperation.findUnique({ where: { requestId } });
       if (racedRequest) assertMatchingPositiveRecharge(racedRequest, expected);
       if (racedRequest?.status === DlmAdminOperationStatus.COMPLETED && racedRequest.result) {
@@ -272,7 +303,7 @@ export const giftManualWechatBoss = async (params: {
   amount: unknown;
   reason: unknown;
 }) => {
-  const requestId = cleanText(params.requestId, 120);
+  const requestId = normalizeManualWechatRequestId(params.requestId);
   const operatorDiscordId = cleanText(params.operatorDiscordId, 32);
   const dlmId = cleanText(params.dlmId, 100);
   const reason = asManualWechatGiftReason(params.reason);
@@ -281,13 +312,9 @@ export const giftManualWechatBoss = async (params: {
     throw new Error('请填写有效赠送金额和原因。');
   }
 
+  const expected = { kind: 'gift', operatorDiscordId, dlmId, amount: amount.toFixed(2), reason } as const;
   const previous = await prisma.dlmAdminOperation.findUnique({ where: { requestId } });
-  if (previous) {
-    if (previous.status === DlmAdminOperationStatus.COMPLETED && previous.result) {
-      return { result: previous.result as { dlmId?: string; amount?: string }, replayed: true };
-    }
-    throw new Error(`该请求已${previous.status === DlmAdminOperationStatus.PENDING ? '提交处理中' : '失败'}，请刷新页面后重新提交。`);
-  }
+  if (previous) return replayManualRequest(previous, expected);
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -298,10 +325,11 @@ export const giftManualWechatBoss = async (params: {
       });
       if (!boss) throw new Error('未找到该微信老板账户。');
 
-      await tx.$executeRaw`SELECT 1 FROM "DlmUser" WHERE "dlmId" = ${dlmId} FOR UPDATE`;
+      await lockDlmWalletForUpdateTx(tx, { dlmId });
       await tx.member.upsert({
         where: { discordUserId: operatorDiscordId },
         create: { discordUserId: operatorDiscordId },
+        select: { discordUserId: true },
         update: {},
       });
       const before = await getDlmWalletSnapshotTx(tx, {
@@ -311,7 +339,7 @@ export const giftManualWechatBoss = async (params: {
       const after = await applyDlmWalletDeltaTx(tx, {
         dlmId,
         discordUserId: boss.dlmUser.discordUserId,
-        rechargeDelta: amount,
+        bonusBalanceDelta: amount,
         totalBalanceDelta: amount,
       });
       const expense = await tx.expense.create({
@@ -352,17 +380,10 @@ export const giftManualWechatBoss = async (params: {
       return resultPayload;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return { result, replayed: false };
-  } catch (error: any) {
-    if (error?.code === 'P2002') {
+  } catch (error) {
+    if (isManualRequestRace(error)) {
       const existingGift = await prisma.dlmAdminOperation.findUnique({ where: { requestId } });
-      if (
-        existingGift?.type === DlmAdminOperationType.RECHARGE_CASHBACK &&
-        existingGift.status === DlmAdminOperationStatus.COMPLETED &&
-        existingGift.result &&
-        existingGift.dlmId === dlmId
-      ) {
-        return { result: existingGift.result as { dlmId?: string; amount?: string }, replayed: true };
-      }
+      if (existingGift) return replayManualRequest(existingGift, expected);
     }
     throw error;
   }

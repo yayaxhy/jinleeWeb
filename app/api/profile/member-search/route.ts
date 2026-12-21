@@ -31,6 +31,7 @@ export async function GET(request: Request) {
   const rows = await prisma.member.findMany({
     where: {
       discordUserId: { not: session.discordId },
+      dlmUser: { discordUserId: { not: null } },
       OR: orFilters,
     },
     orderBy: [{ status: 'asc' }, { serverDisplayName: 'asc' }],
@@ -51,7 +52,7 @@ export async function GET(request: Request) {
   return NextResponse.json({
     data: rows.map((row) => ({
       discordUserId: row.discordUserId,
-      displayName: row.peiwan?.serverDisplayName ?? row.serverDisplayName ?? row.discordUserId,
+      displayName: row.serverDisplayName ?? row.peiwan?.serverDisplayName ?? row.discordUserId,
       statusLabel: row.status === 'PEIWAN' ? '陪玩' : '老板',
       peiwanId: row.peiwan?.PEIWANID ?? null,
     })),

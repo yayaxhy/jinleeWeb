@@ -23,7 +23,7 @@ const isFarmSeedType = (value: unknown): value is FarmSeedTypeValue =>
 export async function GET(request: NextRequest) {
   const baseSession = await getServerSession().catch(() => null);
   const session = await resolveFarmSession(baseSession, request.headers.get('host'));
-  if (!session?.discordId) {
+  if (!session?.discordId || !session.dlmId) {
     return NextResponse.json({ error: await renderSiteCopy("site.app.api.farm.route.a323ce0e3b6d") }, { status: 401 });
   }
 
@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
           id: row.PEIWANID,
           peiwanId: row.PEIWANID,
           discordUserId: row.discordUserId,
-          serverDisplayName: row.serverDisplayName ?? row.member?.serverDisplayName ?? row.discordUserId,
+          serverDisplayName: row.member?.serverDisplayName ?? row.serverDisplayName ?? row.discordUserId,
           mpUrl: row.MP_url ?? null,
           isOnline: row.status === 'free',
           stealablePlots: (row.member?.farmProfile?.plots ?? []).filter((plot) => {
@@ -97,7 +97,7 @@ export async function GET(request: NextRequest) {
       await recordFarmVisit(session.discordId, targetDiscordId);
     }
 
-    const dashboard = await getFarmDashboard(targetDiscordId || session.discordId, session.discordId);
+    const dashboard = await getFarmDashboard(targetDiscordId || session.discordId, session.discordId, session.dlmId);
     return NextResponse.json({ ok: true, dashboard });
   } catch (error) {
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
@@ -107,7 +107,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const baseSession = await getServerSession().catch(() => null);
   const session = await resolveFarmSession(baseSession, request.headers.get('host'));
-  if (!session?.discordId) {
+  if (!session?.discordId || !session.dlmId) {
     return NextResponse.json({ error: await renderSiteCopy("site.app.api.farm.route.a323ce0e3b6d") }, { status: 401 });
   }
 
@@ -119,17 +119,17 @@ export async function POST(request: NextRequest) {
     let message = '操作成功';
     switch (action) {
       case 'exchange_balance': {
-        dashboard = await exchangeBalanceToCoins(session.discordId, body?.amount);
+        dashboard = await exchangeBalanceToCoins(session.discordId, body?.amount, session.dlmId);
         message = '已将余额兑换为金币';
         break;
       }
       case 'exchange_points': {
-        dashboard = await exchangePointsToCoins(session.discordId, body?.amount);
+        dashboard = await exchangePointsToCoins(session.discordId, body?.amount, session.dlmId);
         message = '已将积分兑换为金币';
         break;
       }
       case 'exchange_coins_to_points': {
-        dashboard = await exchangeCoinsToPoints(session.discordId, body?.amount);
+        dashboard = await exchangeCoinsToPoints(session.discordId, body?.amount, session.dlmId);
         message = '已将金币兑换为积分';
         break;
       }

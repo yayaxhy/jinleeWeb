@@ -235,7 +235,7 @@ const getPeiwanName = (row: {
   serverDisplayName?: string | null;
   discordUserId: string;
   member?: { serverDisplayName?: string | null } | null;
-}) => row.serverDisplayName ?? row.member?.serverDisplayName ?? `陪玩 #${row.PEIWANID}`;
+}) => row.member?.serverDisplayName ?? row.serverDisplayName ?? `陪玩 #${row.PEIWANID}`;
 
 const getPeiwanGameLabels = (row: {
   type?: string | null;
@@ -256,16 +256,21 @@ type AvatarSource = {
   wechatAvatarUrl?: string | null;
 };
 
-const getMemberAvatarUrl = (member?: { dlmUser?: AvatarSource | null } | null) =>
-  member?.dlmUser?.discordAvatarUrl ?? member?.dlmUser?.wechatAvatarUrl ?? null;
+const getMemberAvatarUrl = (member?: { avatarUrl?: string | null; dlmUser?: AvatarSource | null } | null) =>
+  member?.avatarUrl ?? member?.dlmUser?.discordAvatarUrl ?? member?.dlmUser?.wechatAvatarUrl ?? null;
 
 const addToAmountMap = (map: Map<string, Prisma.Decimal>, discordId: string | null, delta: Prisma.Decimal) => {
-  if (!discordId || EXCLUDED_USER_IDS.has(discordId) || delta.isZero()) return;
+  if (!discordId || discordId.startsWith('detached:') || EXCLUDED_USER_IDS.has(discordId) || delta.isZero()) return;
   map.set(discordId, (map.get(discordId) ?? new Prisma.Decimal(0)).add(delta));
 };
 
 const toNumberMap = (map: Map<string, Prisma.Decimal>) =>
   new Map([...map].map(([id, amount]) => [id, amount.toNumber()]));
+
+// Historical Discord IDs can be recycled. Only a current DLM link can put
+// a receipt onto the Discord leaderboard.
+const rankingOwner = (row: { dlmUser: { discordUserId: string | null } | null }) =>
+  row.dlmUser?.discordUserId ?? null;
 
 async function loadActualSpend(start: Date, end: Date) {
   const rows = await prisma.individualTransaction.findMany({
@@ -273,12 +278,15 @@ async function loadActualSpend(start: Date, end: Date) {
       timeCreatedAt: { ...newEntityOnlyTime(start), lt: end },
       typeOfTransaction: { in: activityTypes(NET_LEADERBOARD_SPEND_POLICY) },
     },
-    select: { discordId: true, balanceBefore: true, balanceAfter: true, typeOfTransaction: true, ...transactionDeltaSelection() },
+    select: {
+      dlmUser: { select: { discordUserId: true } },
+      balanceBefore: true, balanceAfter: true, typeOfTransaction: true, ...transactionDeltaSelection(),
+    },
   });
 
   const spendMap = new Map<string, Prisma.Decimal>();
   rows.forEach((row) => {
-    addToAmountMap(spendMap, row.discordId, spendContribution(row, NET_LEADERBOARD_SPEND_POLICY));
+    addToAmountMap(spendMap, rankingOwner(row), spendContribution(row, NET_LEADERBOARD_SPEND_POLICY));
   });
   return toNumberMap(spendMap);
 }
@@ -289,12 +297,15 @@ async function loadActualIncome(start: Date, end: Date) {
       timeCreatedAt: { ...newEntityOnlyTime(start), lt: end },
       typeOfTransaction: { in: activityTypes(LEADERBOARD_INCOME_POLICY) },
     },
-    select: { discordId: true, balanceBefore: true, balanceAfter: true, typeOfTransaction: true, ...transactionDeltaSelection() },
+    select: {
+      dlmUser: { select: { discordUserId: true } },
+      balanceBefore: true, balanceAfter: true, typeOfTransaction: true, ...transactionDeltaSelection(),
+    },
   });
 
   const incomeMap = new Map<string, Prisma.Decimal>();
   rows.forEach((row) => {
-    addToAmountMap(incomeMap, row.discordId, incomeContribution(row, LEADERBOARD_INCOME_POLICY));
+    addToAmountMap(incomeMap, rankingOwner(row), incomeContribution(row, LEADERBOARD_INCOME_POLICY));
   });
   return toNumberMap(incomeMap);
 }
@@ -467,7 +478,8 @@ async function buildCompanionRanking(period: PeriodKey, issues: string[]) {
     select: {
       discordUserId: true,
       serverDisplayName: true,
-      dlmUser: { select: { discordAvatarUrl: true, wechatAvatarUrl: true } },
+      avatarUrl: true,
+      dlmUser: { select: { discordDisplayName: true, discordAvatarUrl: true, wechatAvatarUrl: true } },
       peiwan: {
         select: {
           PEIWANID: true,
@@ -490,7 +502,7 @@ async function buildCompanionRanking(period: PeriodKey, issues: string[]) {
     const labels = peiwan ? getPeiwanGameLabels(peiwan) : [];
     const name = peiwan
       ? getPeiwanName({ ...peiwan, member: { serverDisplayName: member.serverDisplayName } })
-      : (member?.serverDisplayName ?? discordUserId);
+      : (member?.serverDisplayName ?? member?.dlmUser?.discordDisplayName ?? discordUserId);
 
     return {
       name,
@@ -529,7 +541,8 @@ async function buildBossRanking(period: PeriodKey, issues: string[]) {
     select: {
       discordUserId: true,
       serverDisplayName: true,
-      dlmUser: { select: { discordAvatarUrl: true, wechatAvatarUrl: true, totalSpent: true } },
+      avatarUrl: true,
+      dlmUser: { select: { discordDisplayName: true, discordAvatarUrl: true, wechatAvatarUrl: true, totalSpent: true } },
       bossProfile: {
         select: {
           displayName: true,
@@ -560,14 +573,14 @@ async function buildBossRanking(period: PeriodKey, issues: string[]) {
       ? profile
       : null;
     const anonymous = ANON_SPEND_USER_IDS.has(discordUserId);
-    const publicName = currentProfile?.displayName?.trim() || member?.serverDisplayName?.trim() || null;
+    const publicName = member?.serverDisplayName?.trim() || currentProfile?.displayName?.trim() || member?.dlmUser?.discordDisplayName?.trim() || null;
     const vipLevel = getHighestVipLevelByTotalSpent(member?.dlmUser?.totalSpent?.toString());
 
     return {
       name: anonymous ? '匿名老板' : (publicName ?? `神秘老板 ${index + 1}`),
       tag: currentProfile?.rankLabel ?? currentProfile?.spendLevelLabel ?? (anonymous ? '匿名老板' : '老板'),
       tone: bossTones[index % bossTones.length],
-      avatarUrl: getMemberAvatarUrl(member),
+      avatarUrl: anonymous ? null : getMemberAvatarUrl(member),
       anonymous,
       vipLevel: anonymous ? undefined : vipLevel,
     };

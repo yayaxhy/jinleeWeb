@@ -9,8 +9,6 @@ import {
 } from '@/lib/session';
 import { ensureDlmUserForDiscordMember } from '@/lib/dlm-user';
 import { exchangeCodeForTokens, fetchDiscordUser, fetchGuildMember } from '@/lib/discord';
-import { resolveDiscordLoginDisplayName } from '@/lib/discord-login-display-name';
-import { prisma } from '@/lib/prisma';
 import { recordAuthLoginEvent } from '@/lib/auth-login-audit';
 import { AccountProvider } from '@prisma/client';
 
@@ -83,56 +81,21 @@ export async function GET(request: Request) {
         guildMember = null;
       }
     }
-    const [savedMember, savedDlmUser, savedPeiwan] = await Promise.all([
-      prisma.member.findUnique({
-        where: { discordUserId: discordUser.id },
-        select: { serverDisplayName: true },
-      }),
-      prisma.dlmUser.findUnique({
-        where: { discordUserId: discordUser.id },
-        select: { discordDisplayName: true },
-      }),
-      prisma.pEIWAN.findUnique({
-        where: { discordUserId: discordUser.id },
-        select: { serverDisplayName: true },
-      }),
-    ]);
-    const serverDisplayName = resolveDiscordLoginDisplayName({
-      guildNickname: guildMember?.nick,
-      memberDisplayName: savedMember?.serverDisplayName,
-      dlmDisplayName: savedDlmUser?.discordDisplayName,
-      peiwanDisplayName: savedPeiwan?.serverDisplayName,
-      globalName: discordUser.global_name,
-      username: discordUser.username,
-    });
+    const guildAvatarUrl = guildMember?.avatar
+      ? `https://cdn.discordapp.com/guilds/${guildId}/users/${discordUser.id}/avatars/${guildMember.avatar}.${guildMember.avatar.startsWith('a_') ? 'gif' : 'png'}`
+      : guildMember ? null : undefined;
     const avatarUrl = discordUser.avatar
       ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.${
           discordUser.avatar.startsWith('a_') ? 'gif' : 'png'
         }`
       : null;
 
-    await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.allow_retired_discord_registration', 'on', true)`;
-      await tx.member.upsert({
-        where: { discordUserId: discordUser.id },
-        update: { serverDisplayName, discordUsername: discordUser.username },
-        create: { discordUserId: discordUser.id, serverDisplayName, discordUsername: discordUser.username },
-      });
-    });
-
-    // If this member has a PEIWAN row, sync serverDisplayName onto it as展示字段。 Not fatal if not found.
-    if (serverDisplayName) {
-      await prisma.pEIWAN
-        .update({
-          where: { discordUserId: discordUser.id },
-          data: { serverDisplayName },
-        })
-        .catch(() => {});
-    }
-
     const dlmUser = await ensureDlmUserForDiscordMember({
       discordUserId: discordUser.id,
-      displayName: serverDisplayName,
+      username: discordUser.username,
+      displayName: discordUser.global_name?.trim() || discordUser.username,
+      guildNickname: guildMember?.nick,
+      guildAvatarUrl,
       avatarUrl,
       profile: {
         username: discordUser.username,

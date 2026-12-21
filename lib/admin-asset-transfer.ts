@@ -13,6 +13,7 @@ type DbClient = PrismaClient | Prisma.TransactionClient;
 type WalletSummary = {
   totalBalance: string;
   income: string;
+  bonusBalance: string;
   recharge: string;
   totalSpent: string;
   loyaltyPoints: string;
@@ -85,6 +86,7 @@ export type AssetTransferExecutionResult = {
   transferred: {
     totalBalance: string;
     income: string;
+    bonusBalance: string;
     recharge: string;
     totalSpent: string;
     loyaltyPoints: string;
@@ -108,12 +110,14 @@ const hasActiveDate = (value: Date | null | undefined) => Boolean(value && value
 const serializeWallet = (
   totalBalance: Prisma.Decimal | number | string | null | undefined,
   income: Prisma.Decimal | number | string | null | undefined,
+  bonusBalance: Prisma.Decimal | number | string | null | undefined,
   recharge: Prisma.Decimal | number | string | null | undefined,
   totalSpent: Prisma.Decimal | number | string | null | undefined,
   loyaltyPoints: Prisma.Decimal | number | string | null | undefined,
 ): WalletSummary => ({
   totalBalance: DEC(totalBalance).toString(),
   income: DEC(income).toString(),
+  bonusBalance: DEC(bonusBalance).toString(),
   recharge: DEC(recharge).toString(),
   totalSpent: DEC(totalSpent).toString(),
   loyaltyPoints: DEC(loyaltyPoints).toString(),
@@ -127,8 +131,6 @@ export const loadAssetAccountSummary = async (
 
   const [
     member,
-    dlmUser,
-    loyaltyPoint,
     vipProfile,
     commissionBuff,
     flowBuff,
@@ -142,15 +144,20 @@ export const loadAssetAccountSummary = async (
   ] =
     await Promise.all([
       client.member.findUnique({
-        where: { discordUserId: discordId },
+        where: { discordUserId: discordId, dlmUser: { discordUserId: discordId } },
         select: {
           discordUserId: true,
+          dlmUser: { select: {
+            dlmId: true,
+            totalBalance: true,
+            income: true,
+            bonusBalance: true,
+            recharge: true,
+            totalSpent: true,
+            loyaltyPoints: true,
+          } },
           status: true,
           serverDisplayName: true,
-          totalBalance: true,
-          income: true,
-          recharge: true,
-          totalSpent: true,
           commissionRate: true,
           baseCommissionRate: true,
           peiwan: {
@@ -159,21 +166,6 @@ export const loadAssetAccountSummary = async (
             },
           },
         },
-      }),
-      client.dlmUser.findUnique({
-        where: { discordUserId: discordId },
-        select: {
-          dlmId: true,
-          totalBalance: true,
-          income: true,
-          recharge: true,
-          totalSpent: true,
-          loyaltyPoints: true,
-        },
-      }),
-      client.loyaltyPoint.findUnique({
-        where: { discordUserId: discordId },
-        select: { points: true },
       }),
       client.vipBenefitProfile.findUnique({
         where: { discordUserId: discordId },
@@ -205,7 +197,6 @@ export const loadAssetAccountSummary = async (
         select: {
           PEIWANID: true,
           totalEarn: true,
-          balance: true,
           MP_url: true,
           voicePreviewUrl: true,
           voicePreviewFilename: true,
@@ -233,12 +224,14 @@ export const loadAssetAccountSummary = async (
       }),
     ]);
 
+  const dlmUser = member?.dlmUser;
   const wallet = serializeWallet(
-    member?.totalBalance ?? dlmUser?.totalBalance,
-    member?.income ?? dlmUser?.income,
-    member?.recharge ?? dlmUser?.recharge,
-    member?.totalSpent ?? dlmUser?.totalSpent,
-    loyaltyPoint?.points ?? dlmUser?.loyaltyPoints,
+    dlmUser?.totalBalance,
+    dlmUser?.income,
+    dlmUser?.bonusBalance,
+    dlmUser?.recharge,
+    dlmUser?.totalSpent,
+    dlmUser?.loyaltyPoints,
   );
 
   const vipDerivedLevel = getHighestVipLevelByTotalSpent(wallet.totalSpent);
@@ -261,7 +254,7 @@ export const loadAssetAccountSummary = async (
     exists: Boolean(peiwan),
     peiwanId: peiwan?.PEIWANID ?? null,
     totalEarn: DEC(peiwan?.totalEarn).toString(),
-    balance: DEC(peiwan?.balance).toString(),
+    balance: peiwan ? wallet.totalBalance : '0',
     hasMpUrl: Boolean(peiwan?.MP_url),
     hasVoicePreview: Boolean(peiwan?.voicePreviewUrl || peiwan?.voicePreviewFilename),
     auditionInviteEnabled: peiwan?.auditionInviteEnabled === true,
@@ -427,7 +420,6 @@ const transferPeiwanIdentityTx = async (
   tx: Prisma.TransactionClient,
   sourceDiscordId: string,
   targetDiscordId: string,
-  targetBalanceAfter: Prisma.Decimal,
 ) => {
   const [sourcePeiwan, targetPeiwan, activeWorkerOrders, workerLockCount] = await Promise.all([
     tx.pEIWAN.findUnique({
@@ -527,7 +519,6 @@ const transferPeiwanIdentityTx = async (
       where: { PEIWANID: sourcePeiwan.PEIWANID },
       data: {
         discordUserId: targetDiscordId,
-        balance: targetBalanceAfter,
       },
       select: {
         PEIWANID: true,
@@ -799,104 +790,80 @@ export const executeAssetTransfer = async (
 ): Promise<AssetTransferExecutionResult> => {
   const warnings: string[] = [];
 
+  // Match checkout and settlement lock order, even for opposite transfers.
   await tx.$queryRaw`
-    SELECT 1
-    FROM "Member"
+    SELECT "dlmId" FROM "DlmUser"
     WHERE "discordUserId" IN (${params.sourceDiscordId}, ${params.targetDiscordId})
-    FOR UPDATE
+    ORDER BY "dlmId" FOR UPDATE
+  `;
+  await tx.$queryRaw`
+    SELECT 1 FROM "Member"
+    WHERE "discordUserId" IN (${params.sourceDiscordId}, ${params.targetDiscordId})
+    ORDER BY "discordUserId" FOR UPDATE
   `;
 
-  const [sourceSummaryBefore, targetSummaryBefore, sourceDlmUser, targetDlmUser, sourceVipProfile, targetVipProfile, sourceLoyaltyPoint] =
+  const [sourceSummaryBefore, targetSummaryBefore, sourceVipProfile, targetVipProfile] =
     await Promise.all([
       loadAssetAccountSummary(tx, params.sourceDiscordId),
       loadAssetAccountSummary(tx, params.targetDiscordId),
-      tx.dlmUser.findUnique({
-        where: { discordUserId: params.sourceDiscordId },
-        select: { dlmId: true },
-      }),
-      tx.dlmUser.findUnique({
-        where: { discordUserId: params.targetDiscordId },
-        select: { dlmId: true },
-      }),
       tx.vipBenefitProfile.findUnique({
         where: { discordUserId: params.sourceDiscordId },
       }),
       tx.vipBenefitProfile.findUnique({
         where: { discordUserId: params.targetDiscordId },
-      }),
-      tx.loyaltyPoint.findUnique({
-        where: { discordUserId: params.sourceDiscordId },
-        select: { points: true },
       }),
     ]);
 
-  if (!sourceSummaryBefore.memberExists || !sourceDlmUser?.dlmId) {
+  if (!sourceSummaryBefore.memberExists || !sourceSummaryBefore.dlmId) {
     throw new Error('源账号不存在，或尚未建立 DLMClub 身份');
   }
-  if (!targetSummaryBefore.memberExists || !targetDlmUser?.dlmId) {
+  if (!targetSummaryBefore.memberExists || !targetSummaryBefore.dlmId) {
     throw new Error('目标账号不存在，或尚未建立 DLMClub 身份');
   }
 
   const sourceWalletBefore = await getDlmWalletSnapshotTx(tx, {
-    dlmId: sourceDlmUser.dlmId,
+    dlmId: sourceSummaryBefore.dlmId,
     discordUserId: params.sourceDiscordId,
   });
   const targetWalletBefore = await getDlmWalletSnapshotTx(tx, {
-    dlmId: targetDlmUser.dlmId,
+    dlmId: targetSummaryBefore.dlmId,
     discordUserId: params.targetDiscordId,
   });
 
+  await tx.$executeRaw`SELECT set_config('dlm.loyalty_reason', 'TRANSFER', true)`;
   const targetWalletAfter = await applyDlmWalletDeltaTx(tx, {
-    dlmId: targetDlmUser.dlmId,
+    dlmId: targetSummaryBefore.dlmId,
     discordUserId: params.targetDiscordId,
     totalBalanceDelta: sourceWalletBefore.totalBalance,
     incomeDelta: sourceWalletBefore.income,
+    bonusBalanceDelta: sourceWalletBefore.bonusBalance,
     rechargeDelta: sourceWalletBefore.recharge,
     totalSpentDelta: sourceWalletBefore.totalSpent,
     loyaltyPointsDelta: sourceWalletBefore.loyaltyPoints,
   });
 
   const sourceWalletAfter = await applyDlmWalletDeltaTx(tx, {
-    dlmId: sourceDlmUser.dlmId,
+    dlmId: sourceSummaryBefore.dlmId,
     discordUserId: params.sourceDiscordId,
     totalBalanceDelta: sourceWalletBefore.totalBalance.negated(),
     incomeDelta: sourceWalletBefore.income.negated(),
+    bonusBalanceDelta: sourceWalletBefore.bonusBalance.negated(),
     rechargeDelta: sourceWalletBefore.recharge.negated(),
     totalSpentDelta: sourceWalletBefore.totalSpent.negated(),
     loyaltyPointsDelta: sourceWalletBefore.loyaltyPoints.negated(),
   });
 
+  await tx.$executeRaw`SELECT set_config('dlm.loyalty_reason', '', true)`;
   const peiwanChanged = await transferPeiwanIdentityTx(
     tx,
     params.sourceDiscordId,
     params.targetDiscordId,
-    targetWalletAfter.totalBalance,
   );
-
-  await tx.loyaltyPoint.upsert({
-    where: { discordUserId: params.targetDiscordId },
-    create: {
-      discordUserId: params.targetDiscordId,
-      dlmId: targetDlmUser.dlmId,
-      points: targetWalletAfter.loyaltyPoints,
-    },
-    update: {
-      dlmId: targetDlmUser.dlmId,
-      points: targetWalletAfter.loyaltyPoints,
-    },
-  });
-
-  if (sourceLoyaltyPoint) {
-    await tx.loyaltyPoint.update({
-      where: { discordUserId: params.sourceDiscordId },
-      data: { points: new Prisma.Decimal(0) },
-    });
-  }
 
   if (sourceWalletBefore.totalBalance.gt(0)) {
     await recordWalletTransaction(tx, {
         discordId: params.sourceDiscordId,
-        dlmId: sourceDlmUser.dlmId,
+        dlmId: sourceSummaryBefore.dlmId,
         thirdPartydiscordId: params.targetDiscordId,
         balanceBefore: sourceWalletBefore.totalBalance,
         amountChange: sourceWalletBefore.totalBalance,
@@ -906,7 +873,7 @@ export const executeAssetTransfer = async (
 
     await recordWalletTransaction(tx, {
         discordId: params.targetDiscordId,
-        dlmId: targetDlmUser.dlmId,
+        dlmId: targetSummaryBefore.dlmId,
         thirdPartydiscordId: params.sourceDiscordId,
         balanceBefore: targetWalletBefore.totalBalance,
         amountChange: sourceWalletBefore.totalBalance,
@@ -972,7 +939,7 @@ export const executeAssetTransfer = async (
 
   const changed = {
     walletBalanceTransferred: sourceWalletBefore.totalBalance.gt(0) ? 1 : 0,
-    loyaltyPointRowReset: sourceLoyaltyPoint ? 1 : 0,
+    loyaltyPointRowReset: 0,
     vipTargetUpdated: sourceVipProfile || targetVipProfile || derivedTargetVipLevel > 0 ? 1 : 0,
     vipSourceReset: sourceVipProfile ? 1 : 0,
     peiwanIdentityTransferred: peiwanChanged.transferred ? 1 : 0,
@@ -999,14 +966,15 @@ export const executeAssetTransfer = async (
       operatorDiscordId: params.operatorDiscordId,
       sourceDiscordId: params.sourceDiscordId,
       targetDiscordId: params.targetDiscordId,
-      sourceDlmId: sourceDlmUser.dlmId,
-      targetDlmId: targetDlmUser.dlmId,
+      sourceDlmId: sourceSummaryBefore.dlmId,
+      targetDlmId: targetSummaryBefore.dlmId,
       forceMerge: params.forceMerge,
       sourceSnapshot: sourceSummaryBefore,
       targetSnapshot: targetSummaryBefore,
       transferred: {
         totalBalance: sourceWalletBefore.totalBalance.toString(),
         income: sourceWalletBefore.income.toString(),
+        bonusBalance: sourceWalletBefore.bonusBalance.toString(),
         recharge: sourceWalletBefore.recharge.toString(),
         totalSpent: sourceWalletBefore.totalSpent.toString(),
         loyaltyPoints: sourceWalletBefore.loyaltyPoints.toString(),
@@ -1017,6 +985,7 @@ export const executeAssetTransfer = async (
         sourceWalletAfter: {
           totalBalance: sourceWalletAfter.totalBalance.toString(),
           income: sourceWalletAfter.income.toString(),
+          bonusBalance: sourceWalletAfter.bonusBalance.toString(),
           recharge: sourceWalletAfter.recharge.toString(),
           totalSpent: sourceWalletAfter.totalSpent.toString(),
           loyaltyPoints: sourceWalletAfter.loyaltyPoints.toString(),
@@ -1024,6 +993,7 @@ export const executeAssetTransfer = async (
         targetWalletAfter: {
           totalBalance: targetWalletAfter.totalBalance.toString(),
           income: targetWalletAfter.income.toString(),
+          bonusBalance: targetWalletAfter.bonusBalance.toString(),
           recharge: targetWalletAfter.recharge.toString(),
           totalSpent: targetWalletAfter.totalSpent.toString(),
           loyaltyPoints: targetWalletAfter.loyaltyPoints.toString(),
@@ -1042,6 +1012,7 @@ export const executeAssetTransfer = async (
     transferred: {
       totalBalance: sourceWalletBefore.totalBalance.toString(),
       income: sourceWalletBefore.income.toString(),
+      bonusBalance: sourceWalletBefore.bonusBalance.toString(),
       recharge: sourceWalletBefore.recharge.toString(),
       totalSpent: sourceWalletBefore.totalSpent.toString(),
       loyaltyPoints: sourceWalletBefore.loyaltyPoints.toString(),

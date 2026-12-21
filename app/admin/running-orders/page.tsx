@@ -134,7 +134,7 @@ export default async function RunningOrdersPage(props: PageProps) {
         acceptedAt: true,
         stopwatchStartAt: true,
         cutoffAt: true,
-        hostDlmUser: { select: { dlmId: true, discordDisplayName: true, wechatDisplayName: true } },
+        hostDlmUser: { select: { dlmId: true, discordDisplayName: true, wechatDisplayName: true, member: { select: { serverDisplayName: true } } } },
         host: { select: { discordUserId: true, serverDisplayName: true } },
         worker: { select: { discordUserId: true, serverDisplayName: true } },
       },
@@ -244,6 +244,7 @@ export default async function RunningOrdersPage(props: PageProps) {
             )}
             {orders.map((order) => {
               const hostName =
+                order.hostDlmUser?.member?.serverDisplayName ??
                 order.host?.serverDisplayName ??
                 order.hostDlmUser?.discordDisplayName ??
                 order.hostDlmUser?.wechatDisplayName ??

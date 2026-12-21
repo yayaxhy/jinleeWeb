@@ -55,8 +55,8 @@ export async function POST(request: Request) {
         dlmId: currentUser.dlmId,
         discordUserId: currentUser.discordUserId,
       },
-      sku,
-      quantity,
+      sku,quantity,
+      expectedPrice: typeof body.expectedPrice==='string' ? body.expectedPrice : '',
     });
     return NextResponse.json({ ok: true, result });
   }

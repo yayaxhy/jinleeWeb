@@ -19,7 +19,7 @@ export async function POST(request: Request) {
   }
 
   const member = await prisma.member.findUnique({
-    where: { discordUserId: session.discordId },
+    where: { discordUserId: session.discordId, dlmId: session.dlmId ?? undefined },
     select: { discordUserId: true },
   });
   if (!member) {

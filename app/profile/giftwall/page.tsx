@@ -35,8 +35,8 @@ export default async function GiftWallPage() {
   }
 
   const member = await prisma.member.findUnique({
-    where: { discordUserId: discordId },
-    include: { peiwan: true },
+    where: { discordUserId: discordId, dlmId: session.dlmId ?? undefined },
+    select: { status: true, serverDisplayName: true, discordUserId: true },
   });
 
   if (!member) {
@@ -54,7 +54,7 @@ export default async function GiftWallPage() {
   }
 
   const isPeiwanMember = member.status === 'PEIWAN';
-  const displayName = session?.username ?? member.serverDisplayName ?? member.discordUserId;
+  const displayName = member.serverDisplayName ?? session?.username ?? member.discordUserId;
 
   const [gifts, giftUnlocks] = isPeiwanMember
     ? await Promise.all([

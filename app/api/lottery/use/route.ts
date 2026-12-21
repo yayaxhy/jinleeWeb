@@ -8,6 +8,7 @@ import {
   PointShopDeliveryType,
 } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { resolveTargetDiscordId } from '@/lib/peiwan/resolveTargetDiscordId';
 import { getCurrentDlmUser } from '@/lib/current-dlm-user';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { resolveCustomPointShopVoucher } from '@/lib/custom-voucher-use';
@@ -25,29 +26,6 @@ type UsePayload =
 const isVanityCardPrize = (name: string | undefined | null) => {
   if (!name) return false;
   return VANITY_CARD_PRIZE_NAMES.has(name.trim());
-};
-
-const resolveTargetDiscordId = async (raw: string) => {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  // Try discord id first
-  const member = await prisma.member.findUnique({
-    where: { discordUserId: trimmed },
-    select: { discordUserId: true },
-  });
-  if (member) return member.discordUserId;
-
-  // Try peiwanId numeric lookup
-  const numeric = Number(trimmed);
-  if (Number.isInteger(numeric) && numeric > 0) {
-    const peiwan = await prisma.pEIWAN.findUnique({
-      where: { PEIWANID: numeric },
-      select: { discordUserId: true },
-    });
-    if (peiwan?.discordUserId) return peiwan.discordUserId;
-  }
-
-  return null;
 };
 
 const callGiftWebhook = async (params: {

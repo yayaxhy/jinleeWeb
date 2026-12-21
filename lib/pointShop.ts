@@ -10,7 +10,8 @@ import {
 } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { applyDlmWalletDeltaTx, getDlmWalletSnapshotTx, lockDlmWalletForUpdateTx, type DlmWalletIdentity } from '@/lib/dlm-wallet';
-import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
+import { loadShopTermsTx, maxQuantity, quoteListing, type ShopPreview } from './loyalty-shop';
+import { tagPointsTx } from './loyalty-spend';
 import { GIFT_NAME_BY_PRIZE_NAME } from '@/lib/voucherCatalog';
 import { customVoucherRuleKey, parseCustomVoucherRule, type CustomVoucherRule } from '@/lib/custom-voucher';
 
@@ -20,7 +21,6 @@ const DEC = (value: Prisma.Decimal | number | string) =>
 const DEFAULT_COUPON_EXPIRE_DAYS = 30;
 const MAX_CART_QTY_PER_ITEM = 99;
 const MAX_CHECKOUT_RETRIES = 3;
-const POINT_SHOP_SYSTEM_ACCOUNT = 'SYSTEM';
 const BLOCK_STACK_VOUCHER_SKUS = new Set(['BLOCK_STACK_VOUCHER']);
 
 class CheckoutAbortError extends Error {
@@ -46,6 +46,7 @@ export type PointShopItemView = {
   voucherRule: CustomVoucherRule | null;
   couponExpireDays: number | null;
   isCustom: boolean;
+  maxQuantity: number;
 };
 
 export type PointShopCartLineView = {
@@ -78,6 +79,7 @@ export type PointShopUserIdentity = DlmWalletIdentity;
 export type AddCartItemResult =
   | { status: 'ok'; cart: PointShopCartView }
   | { status: 'item_not_found' }
+  | { status: 'catalog_changed' }
   | { status: 'quantity_invalid' }
   | { status: 'stock_insufficient'; available: number };
 
@@ -267,14 +269,25 @@ async function getCurrentPointsTx(
 }
 
 export async function getPointShopDashboard(identity: PointShopUserIdentity): Promise<PointShopDashboard> {
-  return prisma.$transaction(async (tx) => {
-    const [points, items, cart] = await Promise.all([
+  return prisma.$transaction(async tx => {
+    const {points,items,cart} = await shopViewTx(tx,identity);
+    return {points,items,cart};
+  }, {isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+}
+
+// No creation of a cart or wallet here. Explanations are returned only to the
+// admin preview. The public response is deliberately projected above.
+export async function shopViewTx(tx:Prisma.TransactionClient,identity:PointShopUserIdentity, preview?:ShopPreview) {
+    const hidden:{id:string;name:string;reasons:string[]}[]=[];
+    const [points, items, cart, terms] = await Promise.all([
       getCurrentPointsTx(tx, identity),
       tx.pointShopItem.findMany({
-        where: { isActive: true },
+        where: preview ? {} : {isActive:true},
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
         select: {
-          id: true,
+          id: true, isActive:true,
+          createdAt: true,
+          couponType: true,
           sku: true,
           name: true,
           description: true,
@@ -288,24 +301,63 @@ export async function getPointShopDashboard(identity: PointShopUserIdentity): Pr
         },
       }),
       loadOpenCartViewTx(tx, identity),
+      loadShopTermsTx(tx, identity.dlmId,preview),
     ]);
-
+    const quoted = items.map(item => ({item, quote: quoteListing(item, terms)}));
+    let remaining = terms.remaining;
+    for (const line of cart?.lines ?? []) {
+      const quote = quoted.find(({item}) => item.id === line.itemId)?.quote;
+      if (quote) remaining = remaining.sub(quote.hold.mul(line.quantity));
+    }
     return {
-      points,
-      items: items.map(({ voucherRule, ...item }) => ({
-        ...item,
-        voucherRule: parseCustomVoucherRule(voucherRule),
-        isCustom: voucherRule !== null,
-      })),
+      points,hidden,
+      items: quoted.flatMap(({item, quote}) => {
+        const inCart = cart?.lines.find(line => line.itemId === item.id)?.quantity ?? 0;
+        const stock = Math.min(99,item.stock ?? 99);
+        const cap = quote?.limit ?? 99;
+        const budget = quote ? maxQuantity(remaining,quote.hold) : 0;
+        const limit = Math.min(stock-inCart,cap-inCart,budget);
+        if (!item.isActive || !quote || limit<=0) {
+          if (preview) {
+            const reasons:string[]=[];
+            if (!item.isActive) reasons.push('已下架');
+            if (!quote) reasons.push('商品暂不可兑');
+            if (!stock) reasons.push('库存不足');
+            if (!cap) reasons.push('已达到本期限购');
+            if (inCart>0 && inCart>=Math.min(cap,stock)) reasons.push('已在购物车中');
+            if (quote && !budget) reasons.push('可用额度不足');
+            hidden.push({id:item.id,name:item.name,reasons});
+          }
+          return [];
+        }
+        return [{
+          id: item.id, sku: item.sku, name: item.name, description: item.description, imageUrl: item.imageUrl,
+          stock: item.stock, deliveryType: item.deliveryType, couponExpireDays: item.couponExpireDays,
+          balanceCreditAmount: null, pointsCost: quote.price, maxQuantity: limit,
+          voucherRule: parseCustomVoucherRule(item.voucherRule), isCustom: item.voucherRule !== null,
+        }];
+      }),
       cart,
     };
-  });
+}
+
+// Capture the limits the customer actually reviewed, including when a later
+// stock change would still leave enough to fulfill the order. The cart view
+// never returns this private token. A legacy open cart will require one refresh.
+function checkoutSnapshot(
+  item: { sku: string; stock: number | null; couponType: CouponType | null; deliveryType: PointShopDeliveryType },
+  quote: NonNullable<ReturnType<typeof quoteListing>>,
+  remaining: Prisma.Decimal,
+) {
+  const available = Math.min(quote.limit, item.stock ?? 99, maxQuantity(remaining, quote.hold));
+  return JSON.stringify([item.sku, item.deliveryType, item.couponType, item.stock, quote.limit, available]);
 }
 
 export async function addPointShopCartItem(params: {
   identity: PointShopUserIdentity;
   sku: string;
   quantity: number;
+  expectedPrice?:string;
 }): Promise<AddCartItemResult> {
   const sku = normalizeSku(params.sku);
   const quantity = Math.trunc(params.quantity);
@@ -314,6 +366,8 @@ export async function addPointShopCartItem(params: {
   }
 
   return prisma.$transaction(async (tx) => {
+    await lockDlmWalletForUpdateTx(tx, params.identity);
+    const terms = await loadShopTermsTx(tx, params.identity.dlmId);
     const item = await tx.pointShopItem.findFirst({
       where: {
         isActive: true,
@@ -321,6 +375,9 @@ export async function addPointShopCartItem(params: {
       },
       select: {
         id: true,
+        createdAt: true,
+        couponType: true,
+        deliveryType: true,
         sku: true,
         name: true,
         pointsCost: true,
@@ -334,19 +391,21 @@ export async function addPointShopCartItem(params: {
     if (item.voucherRule !== null && !customRule) return { status: 'item_not_found' as const };
     if (!await customGiftAvailableTx(tx, customRule)) return { status: 'item_not_found' as const };
 
-    const cart = await getOrCreateOpenCartTx(tx, params.identity);
-
-    const existing = await tx.pointShopCartItem.findUnique({
-      where: {
-        cartId_itemId: {
-          cartId: cart.id,
-          itemId: item.id,
-        },
-      },
-      select: { quantity: true },
-    });
-
-    const nextQuantity = (existing?.quantity ?? 0) + quantity;
+    const quote = quoteListing(item, terms);
+    if (!quote || (params.expectedPrice!==undefined && params.expectedPrice!==quote.price.toString())) {
+      return {status:'catalog_changed' as const};
+    }
+    const lines = await tx.pointShopCartItem.findMany({where:{cart:{dlmId:params.identity.dlmId,status:'OPEN'}}, include:{item:true}});
+    let required = quote.hold.mul(quantity);
+    for (const line of lines) {
+      const previous = quoteListing(line.item, terms);
+      if (!line.item.isActive) return {status:'item_not_found' as const};
+      if (!previous || previous.limit < line.quantity || !previous.price.eq(line.unitPoints) ||
+          line.itemNameSnapshot!==line.item.name || line.couponExpireDaysSnapshot!==line.item.couponExpireDays ||
+          JSON.stringify(line.item.voucherRule)!==JSON.stringify(line.voucherRuleSnapshot)) return {status:'catalog_changed' as const};
+      required = required.add(previous.hold.mul(line.quantity));
+    }
+    const nextQuantity = (lines.find(line => line.itemId === item.id)?.quantity ?? 0) + quantity;
     if (nextQuantity > MAX_CART_QTY_PER_ITEM) {
       return { status: 'quantity_invalid' as const };
     }
@@ -355,6 +414,9 @@ export async function addPointShopCartItem(params: {
       return { status: 'stock_insufficient' as const, available: item.stock };
     }
 
+    if (required.gt(terms.remaining) || nextQuantity>quote.limit) return {status:'catalog_changed' as const};
+    const availabilitySnapshot = checkoutSnapshot(item, quote, terms.remaining);
+    const cart = await getOrCreateOpenCartTx(tx, params.identity);
     await tx.pointShopCartItem.upsert({
       where: {
         cartId_itemId: {
@@ -366,17 +428,19 @@ export async function addPointShopCartItem(params: {
         cartId: cart.id,
         itemId: item.id,
         quantity,
-        unitPoints: item.pointsCost,
+        unitPoints: quote.price,
+        availabilitySnapshot,
         itemNameSnapshot: item.name,
         voucherRuleSnapshot: customRule ?? Prisma.DbNull,
-        couponExpireDaysSnapshot: customRule ? item.couponExpireDays : null,
+        couponExpireDaysSnapshot: item.couponExpireDays,
       },
       update: {
         quantity: { increment: quantity },
-        unitPoints: item.pointsCost,
+        unitPoints: quote.price,
+        availabilitySnapshot,
         itemNameSnapshot: item.name,
         voucherRuleSnapshot: customRule ?? Prisma.DbNull,
-        couponExpireDaysSnapshot: customRule ? item.couponExpireDays : null,
+        couponExpireDaysSnapshot: item.couponExpireDays,
       },
     });
 
@@ -478,6 +542,7 @@ export async function deliverPointShopOrderItemTx(
   params: {
     orderId: string;
     orderItemId: string;
+    subsidyHold: Prisma.Decimal;
     itemSku: string;
     itemName: string;
     owner: PointShopUserIdentity;
@@ -503,7 +568,6 @@ export async function deliverPointShopOrderItemTx(
     deliveryType,
     couponType,
     couponExpireDays,
-    balanceCreditAmount,
     voucherRuleSnapshot,
   } = params;
 
@@ -525,6 +589,7 @@ export async function deliverPointShopOrderItemTx(
         itemSku,
         itemName,
         quantity: 1,
+        subsidyHold: params.subsidyHold,
         unitPoints,
         subtotalPoints: unitPoints,
         deliveryStatus: PointShopDeliveryStatus.DELIVERED,
@@ -560,6 +625,7 @@ export async function deliverPointShopOrderItemTx(
         itemSku,
         itemName,
         quantity: 1,
+        subsidyHold: params.subsidyHold,
         unitPoints,
         subtotalPoints: unitPoints,
         deliveryStatus: PointShopDeliveryStatus.DELIVERED,
@@ -597,6 +663,7 @@ export async function deliverPointShopOrderItemTx(
         itemSku,
         itemName,
         quantity: 1,
+        subsidyHold: params.subsidyHold,
         unitPoints,
         subtotalPoints: unitPoints,
         deliveryStatus: PointShopDeliveryStatus.DELIVERED,
@@ -617,115 +684,12 @@ export async function deliverPointShopOrderItemTx(
     return;
   }
 
-  if (deliveryType === PointShopDeliveryType.COUPON && !couponType) {
-    await tx.pointShopGrant.create({
-      data: {
-        orderId,
-        orderItemId,
-        discordUserId: owner.discordUserId ?? null,
-        dlmId: owner.dlmId,
-        deliveryType: PointShopDeliveryType.COUPON,
-        itemSku,
-        itemName,
-        quantity,
-        unitPoints,
-        subtotalPoints,
-        deliveryStatus: PointShopDeliveryStatus.FAILED,
-        deliveryNote: '配置错误：未设置券类型',
-        issuedAt: new Date(),
-      },
-    });
-
-    await tx.pointShopOrderItem.update({
-      where: { id: orderItemId },
-      data: {
-        deliveryStatus: PointShopDeliveryStatus.FAILED,
-        deliveryNote: '配置错误：未设置券类型',
-      },
-    });
-    return;
+  if (deliveryType === PointShopDeliveryType.COUPON) {
+    // Even a corrupt legacy line cannot leave a charge with a failed grant.
+    throw new Error('unconfigured_shop_voucher');
   }
 
-  if (deliveryType === PointShopDeliveryType.BALANCE) {
-    const unitCredit = DEC(balanceCreditAmount ?? 0);
-    if (unitCredit.lte(0)) {
-      await tx.pointShopGrant.create({
-        data: {
-          orderId,
-          orderItemId,
-          discordUserId: owner.discordUserId ?? null,
-          dlmId: owner.dlmId,
-          deliveryType: PointShopDeliveryType.BALANCE,
-          itemSku,
-          itemName,
-          quantity,
-          unitPoints,
-          subtotalPoints,
-          deliveryStatus: PointShopDeliveryStatus.FAILED,
-          deliveryNote: '配置错误：未设置到账金额',
-          issuedAt: new Date(),
-        },
-      });
-
-      await tx.pointShopOrderItem.update({
-        where: { id: orderItemId },
-        data: {
-          deliveryStatus: PointShopDeliveryStatus.FAILED,
-          deliveryNote: '配置错误：未设置到账金额',
-        },
-      });
-      return;
-    }
-
-    const amountChange = unitCredit.mul(quantity);
-    await lockDlmWalletForUpdateTx(tx, owner);
-    const walletBefore = await getDlmWalletSnapshotTx(tx, owner);
-    const walletAfter = await applyDlmWalletDeltaTx(tx, {
-      dlmId: owner.dlmId,
-      discordUserId: owner.discordUserId ?? null,
-      totalBalanceDelta: amountChange,
-      rechargeDelta: amountChange,
-    });
-
-    await recordWalletTransaction(tx, {
-        discordId: owner.discordUserId ?? null,
-        dlmId: owner.dlmId,
-        thirdPartydiscordId: POINT_SHOP_SYSTEM_ACCOUNT,
-        balanceBefore: walletBefore.totalBalance,
-        amountChange,
-        balanceAfter: walletAfter.totalBalance,
-        typeOfTransaction: '积分商城余额兑换',
-    }, { walletBefore, walletAfter });
-
-    const note = `自动到账 ${itemName} +${amountChange.toString()}`;
-    await tx.pointShopGrant.create({
-      data: {
-        orderId,
-        orderItemId,
-        discordUserId: owner.discordUserId ?? null,
-        dlmId: owner.dlmId,
-        deliveryType: PointShopDeliveryType.BALANCE,
-        itemSku,
-        itemName,
-        quantity,
-        unitPoints,
-        subtotalPoints,
-        deliveryStatus: PointShopDeliveryStatus.DELIVERED,
-        deliveryNote: note,
-        consumeAmount: amountChange,
-        issuedAt: new Date(),
-      },
-    });
-
-    await tx.pointShopOrderItem.update({
-      where: { id: orderItemId },
-      data: {
-        deliveryStatus: PointShopDeliveryStatus.DELIVERED,
-        deliveryNote: note,
-      },
-    });
-    return;
-  }
+  if (deliveryType === PointShopDeliveryType.BALANCE) throw new Error('balance_redemption_disabled');
 
   await tx.pointShopGrant.create({
     data: {
@@ -761,6 +725,7 @@ export async function checkoutPointShopCart(params: {
   try {
     return await withSerializableRetry(() =>
       prisma.$transaction(async (tx) => {
+      await lockDlmWalletForUpdateTx(tx, params.identity);
       const cartRows = await tx.$queryRaw<Array<{ id: string; version: number }>>(
         Prisma.sql`
           SELECT "id", "version"
@@ -776,23 +741,21 @@ export async function checkoutPointShopCart(params: {
       const cart = cartRows[0];
       const requestKey = normalizeRequestKey(params.requestKey) ?? `auto:${cart?.id ?? 'none'}:v${cart?.version ?? 0}`;
 
-      if (!cart) {
-        return { status: 'empty_cart' as const, requestKey };
-      }
-
+      // A successful checkout closes the original cart. Check the receipt
+      // first, including when the caller lost the previous response.
       const existing = await tx.pointShopOrder.findFirst({
         where: {
           dlmId: params.identity.dlmId,
           requestKey,
         },
         select: {
-          id: true,
+          id: true, status:true,
           totalPoints: true,
           totalItems: true,
         },
       });
 
-      if (existing) {
+      if (existing?.status==='SUCCESS') {
         return {
           status: 'already_processed' as const,
           requestKey,
@@ -802,12 +765,18 @@ export async function checkoutPointShopCart(params: {
         };
       }
 
+      if (!cart) return { status:'empty_cart' as const,requestKey };
+      if (existing) {
+        await tx.pointShopCart.update({where:{id:cart.id},data:{version:{increment:1}}});
+        return {status:'catalog_changed' as const,requestKey};
+      }
       const lines = await tx.pointShopCartItem.findMany({
         where: { cartId: cart.id },
         include: {
           item: {
             select: {
               id: true,
+              createdAt: true,
               sku: true,
               name: true,
               isActive: true,
@@ -828,23 +797,45 @@ export async function checkoutPointShopCart(params: {
         return { status: 'empty_cart' as const, requestKey };
       }
 
-      const customLines = lines.filter((line) => line.voucherRuleSnapshot !== null || line.item?.voucherRule !== null);
-      if (customLines.length && requestKey.startsWith(`web:${cart.id}:v`) && requestKey !== `web:${cart.id}:v${cart.version}`) {
+      // A stale tab may refer to a different cart with the same version.
+      // Only the cart and version the customer reviewed can be charged.
+      if (requestKey.startsWith('web:') && requestKey !== `web:${cart.id}:v${cart.version}`) {
         return { status: 'catalog_changed' as const, requestKey };
       }
-
+      const terms = await loadShopTermsTx(tx, params.identity.dlmId);
+      let remaining = terms.remaining;
       let catalogChanged = false;
-      for (const line of customLines) {
-        if (!line.item?.isActive) continue;
-        const currentRule = parseCustomVoucherRule(line.item.voucherRule);
+      const holds = new Map<string, Prisma.Decimal>();
+      for (const line of lines) {
+        const item = line.item;
+        if (!item?.isActive) continue;
+        if (item.stock !== null && item.stock < line.quantity) {
+          throw new CheckoutAbortError({status: 'stock_insufficient', requestKey, sku:item.sku, available:item.stock});
+        }
+        const configured = parseCustomVoucherRule(item.voucherRule);
+        if (configured?.kind === 'GIFT' && !terms.giftPrices.has(configured.giftName)) {
+          return {status: 'item_unavailable' as const, requestKey, sku: item.sku, reason: 'inactive' as const};
+        }
+        const quote = quoteListing(item, terms);
+        const allowed = quote ? Math.min(quote.limit,maxQuantity(remaining,quote.hold)) : 0;
+        if (!quote || !allowed) {
+          await tx.pointShopCartItem.delete({where: {id: line.id}});
+          catalogChanged = true;
+          continue;
+        }
+        const qty = Math.min(allowed, line.quantity);
+        remaining = remaining.sub(quote.hold.mul(qty));
+        holds.set(line.itemId, quote.hold);
+        const rule = parseCustomVoucherRule(item.voucherRule);
         const snapshot = parseCustomVoucherRule(line.voucherRuleSnapshot);
-        if (!currentRule || !snapshot) throw new Error('invalid_custom_voucher_rule');
-        if (customVoucherRuleKey(currentRule) !== customVoucherRuleKey(snapshot) ||
-            !DEC(line.unitPoints).eq(line.item.pointsCost) ||
-            line.itemNameSnapshot !== line.item.name || line.couponExpireDaysSnapshot !== line.item.couponExpireDays) {
+        const ruleChanged = (rule ? customVoucherRuleKey(rule) : null) !== (snapshot ? customVoucherRuleKey(snapshot) : null);
+        const availabilitySnapshot = checkoutSnapshot(item, quote, terms.remaining);
+        if (qty !== line.quantity || ruleChanged || line.availabilitySnapshot !== availabilitySnapshot ||
+            !DEC(line.unitPoints).eq(quote.price) ||
+            line.itemNameSnapshot !== item.name || line.couponExpireDaysSnapshot !== item.couponExpireDays) {
           await tx.pointShopCartItem.update({ where: { id: line.id }, data: {
-            unitPoints: line.item.pointsCost, itemNameSnapshot: line.item.name,
-            voucherRuleSnapshot: currentRule, couponExpireDaysSnapshot: line.item.couponExpireDays,
+            unitPoints: quote.price, quantity: qty, availabilitySnapshot, itemNameSnapshot: item.name,
+            voucherRuleSnapshot: rule ?? Prisma.DbNull, couponExpireDaysSnapshot: item.couponExpireDays,
           } });
           catalogChanged = true;
         }
@@ -946,25 +937,12 @@ export async function checkoutPointShopCart(params: {
       }
 
       const pointsAfter = pointsBefore.sub(totalPoints);
+      await tagPointsTx(tx, 'SHOP', cart.id);
       await applyDlmWalletDeltaTx(tx, {
         dlmId: params.identity.dlmId,
         discordUserId: params.identity.discordUserId ?? null,
         loyaltyPointsDelta: totalPoints.negated(),
       });
-      if (params.identity.discordUserId) {
-        await tx.loyaltyPoint.upsert({
-          where: { discordUserId: params.identity.discordUserId },
-          create: {
-            discordUserId: params.identity.discordUserId,
-            dlmId: params.identity.dlmId,
-            points: pointsAfter,
-          },
-          update: {
-            dlmId: params.identity.dlmId,
-            points: pointsAfter,
-          },
-        });
-      }
 
       const order = await tx.pointShopOrder.create({
         data: {
@@ -1022,9 +1000,12 @@ export async function checkoutPointShopCart(params: {
       );
 
       for (const item of createdItems) {
+        const hold = item.itemId ? holds.get(item.itemId) : undefined;
+        if (!hold) throw new Error('missing_shop_quote');
         await deliverPointShopOrderItemTx(tx, {
           orderId: order.id,
           orderItemId: item.id,
+          subsidyHold: hold,
           itemSku: item.itemSku,
           itemName: item.itemName,
           owner: params.identity,

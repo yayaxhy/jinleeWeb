@@ -1,0 +1,564 @@
+/* Scoped to the operations surface and the owner-change dialog. The original
+   product editor continues to use the admin shell's controls. */
+.loyalty-ui {
+  --lo-paper: var(--paper, #fff);
+  --lo-tint: var(--tint, #f1f8ff);
+  --lo-line: var(--line, #dce9f3);
+  --lo-action: var(--action, #1158c6);
+  --lo-muted: var(--muted, #536981);
+  color: var(--ink, #172c4a);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lo-workspace {
+  container: loyalty / inline-size;
+}
+.loyalty-ui .lo-stack,
+.loyalty-ui.lo-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.loyalty-ui .lo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  min-width: 0;
+}
+.loyalty-ui :where(.lo-row, .lo-stack, .lo-grid, .lo-entry) > * {
+  min-width: 0;
+}
+.loyalty-ui .lo-grow {
+  flex: 1 1 220px;
+}
+.loyalty-ui .lo-between {
+  justify-content: space-between;
+}
+.loyalty-ui .lo-end {
+  justify-content: flex-end;
+}
+.loyalty-ui .lo-fields {
+  align-items: flex-end;
+}
+.loyalty-ui .lo-fields label {
+  flex: 1 1 156px;
+}
+.loyalty-ui .lo-fields input:not([type='checkbox']),
+.loyalty-ui .lo-fields select {
+  width: 100%;
+}
+.loyalty-ui .lo-fields > .lo-grow {
+  width: auto;
+}
+.loyalty-ui .lo-panel {
+  padding: clamp(16px, 2.1cqi, 26px);
+  border: 1px solid var(--lo-line);
+  border-radius: 20px;
+  background: var(--lo-paper);
+  box-shadow: var(--shade);
+}
+.loyalty-ui .lo-panel .lo-panel {
+  border-radius: 14px;
+  box-shadow: none;
+}
+.loyalty-ui .lo-date,
+.loyalty-ui .lo-panel p,
+.loyalty-ui.lo-dialog p,
+.loyalty-ui .lo-summary {
+  color: var(--lo-muted);
+  font-size: 0.886rem;
+}
+.loyalty-ui :is(h2, h3):not(.lo-legacy *) {
+  color: inherit;
+  font-weight: 650;
+  line-height: 1.32;
+  margin: 0;
+}
+.loyalty-ui h2:not(.lo-legacy *) {
+  font-size: 1.25rem;
+}
+.loyalty-ui h3:not(.lo-legacy *) {
+  font-size: 1.035rem;
+}
+.loyalty-ui :is(button, .lo-button):not(.lo-legacy *) {
+  border: 1px solid var(--field, #c4d8ea);
+  background: var(--lo-paper);
+  color: var(--lo-action);
+  font-weight: 580;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 11px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+.loyalty-ui :is(button:enabled, .lo-button):not(.lo-legacy *):hover {
+  background: var(--lo-tint);
+  border-color: var(--lo-action);
+}
+.loyalty-ui button.lo-primary:not(.lo-legacy *),
+.loyalty-ui .lo-nav button[aria-current] {
+  color: var(--on-action, #fff);
+  border-color: var(--lo-action);
+  background: var(--lo-action);
+}
+.loyalty-ui button.lo-primary:not(.lo-legacy *):enabled:hover,
+.loyalty-ui .lo-nav button[aria-current]:hover {
+  background: var(--action-hover, #0c46a2);
+}
+.loyalty-ui button:disabled {
+  opacity: 0.56;
+}
+.loyalty-ui .lo-refresh svg,
+.loyalty-ui .lo-nav svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke-width: 1.8;
+}
+.loyalty-ui .lo-nav {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  background: var(--lo-paper);
+  border-radius: 17px;
+  box-shadow: var(--shade);
+  gap: 4px;
+  padding: 6px;
+}
+.loyalty-ui .lo-nav button:not(.lo-legacy *),
+.loyalty-ui .lo-segment button:not(.lo-legacy *) {
+  border-color: transparent;
+  min-width: 0;
+  padding: 9px 6px;
+  min-height: 44px;
+  font-size: 0.875rem;
+}
+.loyalty-ui .lo-nav button:not([aria-current]) {
+  color: var(--lo-muted);
+}
+.loyalty-ui .lo-segment {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  background: var(--lo-tint);
+  padding: 4px;
+  border-radius: 13px;
+  align-self: flex-start;
+}
+.loyalty-ui .lo-segment button:not(.lo-legacy *) {
+  min-height: 36px;
+  flex: 1 1 auto;
+  padding: 7px 13px;
+}
+.loyalty-ui .lo-segment button[aria-pressed='false'] {
+  color: var(--lo-muted);
+  background: transparent;
+}
+.loyalty-ui .lo-segment button[aria-pressed='true'] {
+  background: var(--lo-paper);
+  box-shadow: var(--shade);
+  border-color: var(--lo-line);
+}
+.loyalty-ui .lo-status {
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--lo-tint);
+  color: var(--lo-action);
+}
+.loyalty-ui
+  .lo-status:is(
+    [data-status='生效中'],
+    [data-status='当前生效'],
+    [data-status='成功'],
+    [data-status='已绑定'],
+    [data-status='已达标']
+  ) {
+  color: #126249;
+  background: #d9f8ed;
+}
+.loyalty-ui .lo-status:is([data-status='已结束'], [data-status='已取消'], [data-status='未绑定']) {
+  color: #4d5b70;
+  background: #ecf1f6;
+}
+.loyalty-ui .lo-status:is([data-status='待核对'], [data-status='未执行'], [data-status='待生效']) {
+  color: #854408;
+  background: #fff3ce;
+}
+.loyalty-ui .lo-version {
+  border-top: 1px solid var(--lo-line);
+  padding-top: 16px;
+  font-size: 0.9rem;
+  gap: 11px;
+}
+.loyalty-ui .lo-actions button:not(.lo-legacy *) {
+  min-height: 34px;
+  font-size: 0.828rem;
+  padding: 6px 11px;
+}
+.loyalty-ui .lo-feature {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(104px, auto) 1fr;
+  gap: 20px;
+  background: var(--lo-tint);
+  border-radius: 16px;
+  padding: 18px 22px;
+}
+.loyalty-ui .lo-feature > div:first-child {
+  padding-right: 24px;
+  border-right: 1px solid var(--field);
+  font-size: 0.875rem;
+}
+.loyalty-ui .lo-feature strong {
+  display: block;
+  font-size: 1.8rem;
+  color: var(--lo-action);
+  line-height: 1.35;
+}
+.loyalty-ui .lo-stats,
+.loyalty-ui .lo-tiers {
+  gap: 1px;
+  background: var(--lo-line);
+  border: 1px solid var(--lo-line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.loyalty-ui :is(.lo-stats, .lo-tiers) > div {
+  background: var(--lo-paper);
+  padding: 12px 14px;
+  min-width: 0;
+}
+.loyalty-ui :is(.lo-stats, .lo-tiers) dt {
+  font-size: 0.8125rem;
+  color: var(--lo-muted);
+}
+.loyalty-ui :is(.lo-stats, .lo-tiers) dd {
+  font-size: 1rem;
+  font-weight: 620;
+  line-height: 1.45;
+  margin: 3px 0 0;
+}
+.loyalty-ui .lo-stats {
+  display: flex;
+  flex-wrap: wrap;
+  --metric-size: min(160px, 100%);
+}
+.loyalty-ui .lo-stats:where(:has(> div:nth-child(7))) {
+  --metric-size: max(160px, calc(25% - 1px));
+}
+.loyalty-ui .lo-stats > div {
+  flex: 1 1 var(--metric-size);
+}
+.loyalty-ui .lo-tiers {
+  display: grid;
+  grid-template-columns: repeat(13, 1fr);
+}
+.loyalty-ui .lo-tiers > div {
+  text-align: center;
+  padding: 10px 3px;
+}
+.loyalty-ui .lo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(214px, 100%), 1fr));
+  gap: 15px;
+}
+.loyalty-ui .lo-vip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 12px;
+}
+.loyalty-ui .lo-entry {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 12px;
+  padding-block: 14px;
+  border-top: 1px solid var(--lo-line);
+}
+.loyalty-ui .lo-entry .lo-actions {
+  grid-column: 1/-1;
+}
+.loyalty-ui .lo-compare {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.loyalty-ui .lo-compare .lo-stats {
+  --metric-size: max(126px, calc(33.333% - 1px));
+}
+.loyalty-ui .lo-detail,
+.loyalty-ui .lo-note,
+.loyalty-ui .lo-options {
+  border-radius: 12px;
+  background: var(--lo-tint);
+  padding: 14px;
+}
+.loyalty-ui .lo-options {
+  max-height: 220px;
+  overflow: auto;
+  display: grid;
+  gap: 6px;
+}
+.loyalty-ui .lo-shop-preview {
+  background: #fffbef;
+  border-radius: 14px;
+  padding: 16px;
+}
+.loyalty-ui .lo-shop-preview article {
+  padding: 15px;
+  background: #fff;
+  border-radius: 13px;
+  border: 1px solid #eee6d1;
+}
+.loyalty-ui label:not(.lo-legacy *),
+.loyalty-ui legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 540;
+  color: var(--body, #2c4666);
+  min-width: 0;
+}
+.loyalty-ui label.lo-choice {
+  flex-direction: row;
+  align-items: center;
+  align-self: center;
+  min-height: 36px;
+  gap: 7px;
+}
+.loyalty-ui :is(input:not([type='checkbox']), select, textarea):not(.lo-legacy *) {
+  min-height: 41px;
+  border: 1px solid var(--field, #c4d8ea);
+  background: var(--lo-paper);
+  color: inherit;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 0.913rem;
+  max-width: 100%;
+  min-width: 0;
+}
+.loyalty-ui input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--lo-action);
+}
+.loyalty-ui .lo-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lo-muted);
+  white-space: nowrap;
+}
+.loyalty-ui .lo-input input {
+  width: 100%;
+}
+.loyalty-ui .lo-table {
+  overflow: auto;
+  border: 1px solid var(--lo-line);
+  border-radius: 14px;
+}
+.loyalty-ui .lo-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.loyalty-ui .lo-table :is(th, td) {
+  text-align: left;
+  padding: 12px;
+  white-space: normal;
+  min-width: 80px;
+}
+.loyalty-ui .lo-table thead {
+  background: var(--lo-tint);
+}
+.loyalty-ui .lo-ledger {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.8fr) 1fr 1fr 1fr 98px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+}
+.loyalty-ui .lo-ledger-entry {
+  border-top: 1px solid var(--lo-line);
+}
+.loyalty-ui .lo-columns {
+  color: var(--lo-muted);
+  background: var(--lo-tint);
+  border-radius: 10px;
+  font-size: 0.83rem;
+}
+.loyalty-ui .lo-debit {
+  color: #a23d37;
+}
+.loyalty-ui .lo-credit {
+  color: #14654b;
+}
+.loyalty-ui .lo-pager {
+  justify-content: center;
+}
+.loyalty-ui .lo-receipt {
+  background: var(--warning-bg, #fff3ce);
+  color: var(--warning, #854408);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 12px;
+}
+.loyalty-ui .lo-receipt > div {
+  flex: 1 1 200px;
+}
+.loyalty-ui .lo-success {
+  background: #e0faef;
+  color: #095c40;
+}
+.loyalty-ui .lo-error,
+.loyalty-ui .lo-panel .lo-error {
+  color: #a32c3d;
+}
+.loyalty-ui.lo-dialog {
+  padding: 0;
+  border: none;
+  border-radius: 20px;
+  margin: auto;
+  width: min(680px, calc(100vw - 26px));
+  max-height: 88dvh;
+  overscroll-behavior: contain;
+  box-shadow: 0 20px 80px #14203e38;
+}
+.loyalty-ui.lo-dialog > header {
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--lo-line);
+  background: var(--lo-paper);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.loyalty-ui.lo-dialog > .lo-stack {
+  padding: 20px 22px 24px;
+}
+body:has(.lo-dialog[open]) {
+  overflow: hidden;
+}
+@container loyalty (max-width:1100px) {
+  .loyalty-ui .lo-nav {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .loyalty-ui .lo-tiers {
+    grid-template-columns: repeat(7, 1fr);
+  }
+  .loyalty-ui .lo-tiers > div:first-child {
+    grid-column: span 2;
+  }
+}
+@container loyalty (max-width:740px) {
+  .loyalty-ui .lo-ledger {
+    grid-template-columns: 1fr 1fr auto;
+    font-size: 0.85rem;
+  }
+  .loyalty-ui .lo-ledger > :first-child {
+    grid-column: span 2;
+  }
+  .loyalty-ui .lo-ledger button {
+    justify-self: end;
+  }
+  .loyalty-ui .lo-stats,
+  .loyalty-ui .lo-compare .lo-stats {
+    --metric-size: calc(50% - 1px);
+  }
+  .loyalty-ui .lo-compare {
+    grid-template-columns: 1fr;
+  }
+  .loyalty-ui .lo-nav button {
+    flex-direction: column;
+  }
+  .loyalty-ui .lo-tiers {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .loyalty-ui .lo-tiers > div:first-child {
+    grid-column: span 3;
+  }
+}
+@container loyalty (max-width:520px) {
+  .loyalty-ui .lo-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .loyalty-ui .lo-nav button:not(.lo-legacy *) {
+    flex-direction: row;
+    justify-content: flex-start;
+    padding-inline: 8px;
+    font-size: 0.8125rem;
+  }
+  .loyalty-ui .lo-tiers {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .loyalty-ui .lo-tiers > div:first-child {
+    grid-column: span 4;
+  }
+  .loyalty-ui .lo-tiers dt {
+    font-size: 0.76rem;
+  }
+  .loyalty-ui .lo-feature {
+    grid-template-columns: 1fr;
+    padding: 14px;
+    gap: 8px;
+  }
+  .loyalty-ui .lo-feature > div:first-child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: none;
+    padding: 0;
+  }
+  .loyalty-ui .lo-entry {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .loyalty-ui .lo-ledger {
+    grid-template-columns: 1fr 1fr;
+  }
+  .loyalty-ui .lo-ledger button {
+    grid-column: span 2;
+  }
+  .loyalty-ui .lo-shop-nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+}
+@media (max-width: 600px) {
+  .loyalty-ui :is(input:not([type='checkbox']), select, textarea):not(.lo-legacy *) {
+    font-size: 1rem;
+  }
+  .loyalty-ui.lo-dialog .lo-vip {
+    grid-template-columns: 1fr 1fr;
+  }
+  .loyalty-ui.lo-dialog > .lo-stack {
+    padding: 14px;
+  }
+  .loyalty-ui.lo-dialog .lo-stats {
+    --metric-size: calc(50% - 1px);
+  }
+  .loyalty-ui .lo-actions button:not(.lo-legacy *) {
+    min-height: 42px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loyalty-ui * {
+    transition: none !important;
+  }
+}

@@ -254,14 +254,7 @@ export default async function AdminRevenuePage(props: PageProps) {
     },
     where: dlmWhere,
   });
-  const balanceUsers = await prisma.dlmUser.findMany({
-    where: dlmWhere,
-    select: { totalBalance: true, member: { select: { totalBalance: true } } },
-  });
-  const effectiveUserBalance = balanceUsers.reduce(
-    (sum, user) => sum.add(user.member?.totalBalance ?? user.totalBalance),
-    new Prisma.Decimal(0),
-  );
+  const effectiveUserBalance = dlmAgg._sum.totalBalance ?? new Prisma.Decimal(0);
 
   const commissionAggAll = await prisma.commission.aggregate({
     _sum: { feeAmount: true },

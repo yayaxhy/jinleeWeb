@@ -20,8 +20,9 @@ export async function GET(request: Request) {
 
   const rows = await prisma.pEIWAN.findMany({
     where: {
+      member: { dlmUser: { discordUserId: { not: null } } },
       OR: [
-        Number.isInteger(parsedId) ? { PEIWANID: parsedId } : undefined,
+        Number.isInteger(parsedId) && parsedId >= 0 && parsedId <= 2147483647 ? { PEIWANID: parsedId } : undefined,
         { discordUserId: { contains: keyword, mode: 'insensitive' } },
         { serverDisplayName: { contains: keyword, mode: 'insensitive' } },
         { member: { serverDisplayName: { contains: keyword, mode: 'insensitive' } } },
@@ -38,7 +39,7 @@ export async function GET(request: Request) {
     data: rows.map((row) => ({
       id: row.PEIWANID,
       discordUserId: row.discordUserId,
-      serverDisplayName: row.serverDisplayName ?? row.member?.serverDisplayName ?? row.discordUserId,
+      serverDisplayName: row.member?.serverDisplayName ?? row.serverDisplayName ?? row.discordUserId,
     })),
   });
 }

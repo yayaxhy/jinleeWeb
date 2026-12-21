@@ -21,6 +21,7 @@ type ItemView = {
   deliveryType: 'COUPON' | 'MANUAL' | 'BALANCE';
   balanceCreditAmount: string;
   isCustom?: boolean;
+  maxQuantity: number;
   voucherRule: CustomVoucherRule | null;
   couponExpireDays: number | null;
 };
@@ -82,6 +83,7 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
   const [detailItem, setDetailItem] = useState<ItemView | null>(null);
   const [addedSku, setAddedSku] = useState<string | null>(null);
 
+  const visibleItems = data.items.filter((item) => item.maxQuantity > 0 && (item.stock === null || item.stock > 0));
   const cart = data.cart;
   const cartCount = cart?.totalQuantity ?? 0;
   const shortfall = cart ? pointShopShortfall(data.points, cart.totalPoints) : null;
@@ -119,16 +121,28 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
   };
 
   const handleAdd = async (sku: string, quantityOverride?: number) => {
-    const available = data.items.find((item) => item.sku === sku)?.stock;
-    const maximum = Math.min(99, available ?? 99);
+    const product = data.items.find((item) => item.sku === sku);
+    if (!product) return;
+    const available = product.stock;
+    const maximum = Math.min(product.maxQuantity, available ?? 99);
     const quantity = Math.max(1, Math.min(maximum, Math.trunc(quantityOverride ?? qtyBySku[sku] ?? 1)));
     await runAction(async () => {
-      const json = await fetchPointShop('add', { sku, quantity });
+      const json = await fetchPointShop('add', { sku, quantity, expectedPrice:product.pointsCost });
       const result = json?.result;
       if (result?.status === 'ok') {
-        setData((current) => ({ ...current, cart: result.cart }));
+        setData((current) => ({
+          ...current,
+          cart: result.cart,
+          items: current.items.map((item) => item.sku === sku
+            ? { ...item, maxQuantity: Math.max(0, item.maxQuantity - quantity) }
+            : item),
+        }));
         setAddedSku(sku);
         await refreshAll().catch(() => {});
+        return;
+      }
+      if (result?.status === 'catalog_changed') {
+        setNotice({text:'商品信息已更新，请刷新后重新选择。',level:'info'});
         return;
       }
       if (result?.status === 'item_not_found') {
@@ -186,7 +200,10 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
       if (result?.status === 'ok') {
         const purchased = new Map(cart?.lines.map((line) => [line.sku, line.quantity]) ?? []);
         setData((current) => ({ ...current, points: String(result.pointsAfter), cart: null,
-          items: current.items.map((item) => ({ ...item, stock: item.stock === null ? null : Math.max(0, item.stock - (purchased.get(item.sku) ?? 0)) })),
+          items: current.items.flatMap((item) => {
+            const stock = item.stock === null ? null : Math.max(0, item.stock - (purchased.get(item.sku) ?? 0));
+            return stock === 0 || item.maxQuantity <= 0 ? [] : [{ ...item, stock }];
+          }),
         }));
         setCartOpen(false);
         const refreshed = await refreshAll().then(() => true, () => false);
@@ -210,8 +227,8 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
       }
 
       if (result?.status === 'catalog_changed') {
-        await refreshAll();
-        setNotice({ text: '商品信息已更新，购物车已刷新。本次未扣积分，请确认后重新兑换。', level: 'info' });
+        const refreshed=await refreshAll().then(()=>true,()=>false);
+        setNotice({text:refreshed?'商品信息已更新，购物车已刷新。本次未扣积分，请确认后重新兑换。':'本次未扣积分，请刷新页面后重新确认。',level:'info'});
         return;
       }
 
@@ -269,17 +286,16 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
           <h2 className="text-xl font-semibold"><SiteText copyKey="site.components.profile.pointshopclient.34a42935aa7f" /></h2>
         </div>
 
-        {data.items.length === 0 ? (
+        {visibleItems.length === 0 ? (
           <p className="text-sm text-gray-500"><SiteText copyKey="site.components.profile.pointshopclient.666a6bbbea9f" /></p>
         ) : (
           <div className="pb-1">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-4">
-              {data.items.map((item, index) => {
-                const soldOut = item.stock !== null && item.stock <= 0;
-                const maxQty = Math.max(1, Math.min(99, item.stock ?? 99));
+              {visibleItems.map((item, index) => {
+                const maxQty = Math.max(1, Math.min(item.maxQuantity, item.stock ?? 99));
                 const qty = Math.min(qtyBySku[item.sku] ?? 1, maxQty);
                 return (
-                  <article key={item.id} aria-labelledby={`${baseId}-item-${index}`} className={`min-w-0 rounded-2xl border bg-white p-4 shadow-sm flex flex-col gap-4 ${soldOut ? 'border-black/5' : 'border-black/10'}`}>
+                  <article key={item.id} aria-labelledby={`${baseId}-item-${index}`} className={`min-w-0 rounded-2xl border bg-white p-4 shadow-sm flex flex-col gap-4 border-black/10`}>
                     <PointShopProductImage imageUrl={item.imageUrl} />
                     <div className="min-w-0 space-y-2">
                         <h3 id={`${baseId}-item-${index}`} className="break-words text-lg font-semibold leading-7">{item.isCustom ? item.name : <SiteText namespace="site.components.profile.pointshopclient" value={item.name} />}</h3>
@@ -299,7 +315,8 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
                       <p className="text-xs text-gray-500"><SiteText copyKey="site.components.profile.pointshopclient.421a8448a386" /></p>
                       <p className="break-all text-2xl font-mono text-[#a06b00]">{fmt(item.pointsCost)}</p>
                     </div>
-                    <p className={`text-xs ${soldOut ? 'text-gray-400' : 'text-gray-500'}`}>{item.stock === null ? '不限量' : `库存 ${item.stock}`}</p>
+                    <p className="text-xs text-gray-500">{item.maxQuantity < Math.min(99, item.stock ?? 99)
+                      ? `限购 ${item.maxQuantity} 件` : item.stock === null ? '不限量' : `库存 ${item.stock}`}</p>
                   </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
@@ -318,7 +335,7 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
                             [item.sku]: Math.max(1, Math.min(prev[item.sku] ?? 1, maxQty) - 1),
                           }))
                         }
-                        disabled={loading || soldOut || qty <= 1}
+                        disabled={loading || qty <= 1}
                         className="h-10 w-10 rounded-l-full text-base text-gray-600 hover:bg-black/5 disabled:opacity-40"
                         aria-label={siteCopy("site.components.profile.pointshopclient.9174085b3b68", {value1: String(item.name)})}
                       >
@@ -335,7 +352,7 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
                             [item.sku]: Math.min(maxQty, Math.min(prev[item.sku] ?? 1, maxQty) + 1),
                           }))
                         }
-                        disabled={loading || soldOut || qty >= maxQty}
+                        disabled={loading || qty >= maxQty}
                         className="h-10 w-10 rounded-r-full text-base text-gray-600 hover:bg-black/5 disabled:opacity-40"
                         aria-label={siteCopy("site.components.profile.pointshopclient.eb3fdec8421a", {value1: String(item.name)})}
                       >
@@ -345,10 +362,10 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
                     <button
                       type="button"
                       onClick={() => handleAdd(item.sku)}
-                      disabled={loading || soldOut}
+                      disabled={loading}
                       aria-describedby={`${baseId}-item-${index}`}
                       className="min-h-10 flex-1 rounded-full bg-[#f8c84a] px-4 py-2 text-sm font-semibold text-[#573d00] hover:bg-[#f5bd2e] disabled:bg-gray-100 disabled:text-gray-400"
-                    >{soldOut ? '已售罄' : <SiteText copyKey="site.components.profile.pointshopclient.3501efacfe16" />}</button>
+                    ><SiteText copyKey="site.components.profile.pointshopclient.3501efacfe16" /></button>
                   </div>
                   <p className="min-h-5 text-xs text-emerald-700" role="status">{!cartOpen && addedSku === item.sku ? '已加入购物车' : ''}</p>
                 </article>
@@ -425,7 +442,7 @@ export function PointShopClient({ initialData }: PointShopClientProps) {
                       <button
                         type="button"
                         onClick={() => handleAdd(line.sku, 1)}
-                        disabled={loading || line.quantity >= 99 || (line.stock !== null && line.quantity >= line.stock)}
+                        disabled={loading || !visibleItems.some(item => item.id === line.itemId) || line.quantity >= 99 || (line.stock !== null && line.quantity >= line.stock)}
                         className="h-9 w-9 rounded-r-full text-base text-gray-600 hover:bg-black/5 disabled:opacity-40"
                         aria-label={siteCopy("site.components.profile.pointshopclient.eb3fdec8421a", {value1: String(line.name)})}
                       >

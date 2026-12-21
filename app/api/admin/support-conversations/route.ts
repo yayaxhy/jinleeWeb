@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { getServerSession } from '@/lib/session';
 
 const nameOf = (user: { discordDisplayName: string | null; wechatDisplayName: string | null; member: { serverDisplayName: string | null } | null } | null) =>
-  user?.discordDisplayName || user?.member?.serverDisplayName || user?.wechatDisplayName || '未知用户';
+  user?.member?.serverDisplayName || user?.discordDisplayName || user?.wechatDisplayName || '未知用户';
 
 export async function GET() {
   const session = await getServerSession();

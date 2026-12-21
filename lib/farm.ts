@@ -1,8 +1,7 @@
 import { FarmActionType, FarmSeedType, PeiwanStatus, Prisma } from '@prisma/client';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { prisma } from '@/lib/prisma';
-import { generateDlmId } from '@/lib/dlm-id';
-import { lockDlmWalletForUpdateTx } from '@/lib/dlm-wallet';
+import { applyFarmPointsTx, lockFarmWalletTx, planFarmConversion } from '@/lib/farm-wallet';
 import { syncOrderFundingTx } from '@/lib/order-funding';
 import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import {
@@ -29,7 +28,7 @@ type FarmGrowthStage = 'SPROUT' | 'YOUNG' | 'MATURE' | 'READY';
 
 const positiveDecimal = (value: string | number | Prisma.Decimal) => {
   const decimal = DEC(value);
-  if (!decimal.isFinite() || decimal.lte(ZERO)) {
+  if (!decimal.isFinite() || decimal.lte(ZERO) || decimal.decimalPlaces() > 4) {
     return null;
   }
   return decimal;
@@ -179,7 +178,7 @@ function getOwnerDisplayName(owner: {
   serverDisplayName: string | null;
   peiwan: { PEIWANID: number; serverDisplayName: string | null } | null;
 }) {
-  return owner.peiwan?.serverDisplayName ?? owner.serverDisplayName ?? owner.discordUserId;
+  return owner.serverDisplayName ?? owner.peiwan?.serverDisplayName ?? owner.discordUserId;
 }
 
 function getGrowthStage(plot: {
@@ -303,12 +302,13 @@ async function loadFarmDashboardTx(
   tx: Prisma.TransactionClient,
   ownerDiscordId: string,
   viewerDiscordId = ownerDiscordId,
+  expectedDlmId?: string,
 ) {
+  const self = ownerDiscordId === viewerDiscordId;
   const owner = await tx.member.findUnique({
-    where: { discordUserId: ownerDiscordId },
+    where: { discordUserId: ownerDiscordId, dlmId: self ? expectedDlmId : undefined, dlmUser: { discordUserId: ownerDiscordId } },
     select: {
       discordUserId: true,
-      totalBalance: true,
       serverDisplayName: true,
       peiwan: {
         select: {
@@ -316,9 +316,7 @@ async function loadFarmDashboardTx(
           serverDisplayName: true,
         },
       },
-      loyaltyPoint: {
-        select: { points: true },
-      },
+      dlmUser: self && { select: { totalBalance: true, loyaltyPoints: true } },
     },
   });
 
@@ -342,8 +340,8 @@ async function loadFarmDashboardTx(
     profile: fullProfile,
     owner: {
       discordUserId: owner.discordUserId,
-      totalBalance: DEC(owner.totalBalance ?? 0),
-      loyaltyPoints: DEC(owner.loyaltyPoint?.points ?? 0),
+      totalBalance: DEC(owner.dlmUser?.totalBalance ?? 0),
+      loyaltyPoints: DEC(owner.dlmUser?.loyaltyPoints ?? 0),
       serverDisplayName: owner.serverDisplayName ?? null,
       peiwan: owner.peiwan,
     },
@@ -351,8 +349,8 @@ async function loadFarmDashboardTx(
   });
 }
 
-export async function getFarmDashboard(ownerDiscordId: string, viewerDiscordId = ownerDiscordId) {
-  return prisma.$transaction((tx) => loadFarmDashboardTx(tx, ownerDiscordId, viewerDiscordId));
+export async function getFarmDashboard(ownerDiscordId: string, viewerDiscordId: string, viewerDlmId: string) {
+  return prisma.$transaction((tx) => loadFarmDashboardTx(tx, ownerDiscordId, viewerDiscordId, viewerDlmId));
 }
 
 export async function recordFarmVisit(viewerDiscordId: string, targetDiscordId: string) {
@@ -431,7 +429,7 @@ async function loadVisitablePeiwans(
       row.discordUserId,
       {
         peiwanId: row.PEIWANID,
-        displayName: row.serverDisplayName ?? row.member?.serverDisplayName ?? row.discordUserId,
+        displayName: row.member?.serverDisplayName ?? row.serverDisplayName ?? row.discordUserId,
         mpUrl: row.MP_url ?? null,
         isOnline: row.status === PeiwanStatus.free,
         stealablePlots: (row.member?.farmProfile?.plots ?? []).filter((plot) => {
@@ -572,49 +570,29 @@ export async function getFarmCompanionLists(viewerDiscordId: string): Promise<Fa
   };
 }
 
-export async function exchangeBalanceToCoins(discordUserId: string, amount: string | number) {
+export async function exchangeBalanceToCoins(discordUserId: string, amount: string | number, expectedDlmId: string) {
   const balanceAmount = positiveDecimal(amount);
   if (!balanceAmount) throw new Error('请输入有效的余额数量');
 
   return prisma.$transaction(async (tx) => {
-    const memberIdentity = await tx.member.findUnique({
-      where: { discordUserId },
-      select: { dlmUser: { select: { dlmId: true } } },
+    const owner = await lockFarmWalletTx(tx, discordUserId, expectedDlmId);
+    const walletBefore = await tx.dlmUser.findUniqueOrThrow({
+      where: { dlmId: owner.dlmId, discordUserId },
+      select: { totalBalance: true, income: true, bonusBalance: true, recharge: true },
     });
-    if (!memberIdentity) throw new Error('未找到成员资料');
-    // Older farm accounts may predate the DLM wallet. Acquire the same wallet
-    // lock as order settlement before reading money or changing farm assets.
-    const identity = memberIdentity.dlmUser ?? await tx.dlmUser.upsert({
-      where: { discordUserId },
-      create: { dlmId: generateDlmId(), discordUserId },
-      update: { discordUserId },
-      select: { dlmId: true },
-    });
-    const owner = await lockDlmWalletForUpdateTx(tx, identity);
-    if (owner.discordId !== discordUserId) throw new Error('未找到成员资料');
-    const member = await tx.member.findUniqueOrThrow({
-      where: { discordUserId },
-      select: { totalBalance: true, income: true, recharge: true },
-    });
-    const totalBalance = member.totalBalance;
+    const totalBalance = walletBefore.totalBalance;
     const { available } = await syncOrderFundingTx(tx, { dlmId: owner.dlmId, discordUserId }, totalBalance);
-    if (available.lt(balanceAmount)) {
-      throw new Error('总余额不足');
-    }
-
-    const currentIncome = DEC(member.income ?? 0);
-    const incomeDeduction = currentIncome.lessThan(balanceAmount) ? currentIncome : balanceAmount;
-    const rechargeDeduction = balanceAmount.sub(incomeDeduction);
+    const { incomeDeduction, bonusDeduction, rechargeDeduction } = planFarmConversion(walletBefore, available, balanceAmount);
 
     const coinDelta = balanceAmount.mul(BALANCE_TO_COINS_RATE);
-    const walletAfter = await tx.member.update({
-      where: { discordUserId },
+    const walletAfter = await tx.dlmUser.update({
+      where: { dlmId: owner.dlmId, discordUserId },
       data: {
         income: { decrement: incomeDeduction },
+        bonusBalance: { decrement: bonusDeduction },
         recharge: { decrement: rechargeDeduction },
-        totalBalance: { decrement: balanceAmount },
       },
-      select: { totalBalance: true, income: true, recharge: true },
+      select: { totalBalance: true, income: true, bonusBalance: true, recharge: true },
     });
 
     await ensureFarmProfileTx(tx, discordUserId);
@@ -631,7 +609,7 @@ export async function exchangeBalanceToCoins(discordUserId: string, amount: stri
       amountChange: balanceAmount.negated(),
       balanceAfter: walletAfter.totalBalance,
       typeOfTransaction: '农场兑换金币',
-    }, { walletBefore: member, walletAfter });
+    }, { walletBefore, walletAfter });
 
     await tx.farmActionLog.create({
       data: {
@@ -639,7 +617,7 @@ export async function exchangeBalanceToCoins(discordUserId: string, amount: stri
         actionType: FarmActionType.BALANCE_TO_COINS,
         balanceDelta: balanceAmount.negated(),
         coinDelta,
-        note: `余额兑换金币 ${balanceAmount.toFixed(2)} -> ${coinDelta.toFixed(2)}（income ${incomeDeduction.toFixed(2)} / recharge ${rechargeDeduction.toFixed(2)}）`,
+        note: `余额兑换金币 ${coinDelta.toFixed(2)}`,
       },
     });
 
@@ -647,27 +625,13 @@ export async function exchangeBalanceToCoins(discordUserId: string, amount: stri
   });
 }
 
-export async function exchangePointsToCoins(discordUserId: string, amount: string | number) {
+export async function exchangePointsToCoins(discordUserId: string, amount: string | number, expectedDlmId: string) {
   const pointAmount = positiveDecimal(amount);
   if (!pointAmount) throw new Error('请输入有效的积分数量');
 
   return prisma.$transaction(async (tx) => {
-    const loyaltyPoint = await tx.loyaltyPoint.upsert({
-      where: { discordUserId },
-      create: { discordUserId, points: ZERO },
-      update: {},
-      select: { points: true },
-    });
-    const currentPoints = DEC(loyaltyPoint.points ?? 0);
-    if (currentPoints.lt(pointAmount)) {
-      throw new Error('点了么积分不足');
-    }
-
+    const identity = await lockFarmWalletTx(tx, discordUserId, expectedDlmId);
     const coinDelta = pointAmount.mul(POINTS_TO_COINS_RATE);
-    await tx.loyaltyPoint.update({
-      where: { discordUserId },
-      data: { points: { decrement: pointAmount } },
-    });
 
     await ensureFarmProfileTx(tx, discordUserId);
     await tx.farmProfile.update({
@@ -675,7 +639,8 @@ export async function exchangePointsToCoins(discordUserId: string, amount: strin
       data: { coins: { increment: coinDelta } },
     });
 
-    await tx.farmActionLog.create({
+    const action = await tx.farmActionLog.create({
+      select: { id: true },
       data: {
         discordUserId,
         actionType: FarmActionType.POINTS_TO_COINS,
@@ -684,38 +649,28 @@ export async function exchangePointsToCoins(discordUserId: string, amount: strin
         note: `积分兑换金币 ${pointAmount.toFixed(2)} -> ${coinDelta.toFixed(2)}`,
       },
     });
+    await applyFarmPointsTx(tx, identity, pointAmount.negated(), action.id);
 
     return loadFarmDashboardTx(tx, discordUserId, discordUserId);
   });
 }
 
-export async function exchangeCoinsToPoints(discordUserId: string, amount: string | number) {
+export async function exchangeCoinsToPoints(discordUserId: string, amount: string | number, expectedDlmId: string) {
   const coinAmount = positiveDecimal(amount);
   if (!coinAmount) throw new Error('请输入有效的金币数量');
 
   return prisma.$transaction(async (tx) => {
-    const profile = await ensureFarmProfileTx(tx, discordUserId);
-    const currentCoins = DEC(profile.coins ?? 0);
-    if (currentCoins.lt(coinAmount)) {
-      throw new Error('金币不足');
-    }
-
+    const identity = await lockFarmWalletTx(tx, discordUserId, expectedDlmId);
     const pointDelta = coinAmount.mul(COINS_TO_POINTS_RATE);
-    await tx.farmProfile.update({
-      where: { discordUserId },
+    if (pointDelta.decimalPlaces() > 4) throw new Error('请输入有效的金币数量');
+    await ensureFarmProfileTx(tx, discordUserId);
+    const debit = await tx.farmProfile.updateMany({
+      where: { discordUserId, coins: { gte: coinAmount } },
       data: { coins: { decrement: coinAmount } },
     });
-    await tx.loyaltyPoint.upsert({
-      where: { discordUserId },
-      create: {
-        discordUserId,
-        points: pointDelta,
-      },
-      update: {
-        points: { increment: pointDelta },
-      },
-    });
-    await tx.farmActionLog.create({
+    if (debit.count !== 1) throw new Error('金币不足');
+    const action = await tx.farmActionLog.create({
+      select: { id: true },
       data: {
         discordUserId,
         actionType: FarmActionType.COINS_TO_POINTS,
@@ -724,6 +679,7 @@ export async function exchangeCoinsToPoints(discordUserId: string, amount: strin
         note: `金币兑换积分 ${coinAmount.toFixed(2)} -> ${pointDelta.toFixed(2)}`,
       },
     });
+    await applyFarmPointsTx(tx, identity, pointDelta, action.id);
 
     return loadFarmDashboardTx(tx, discordUserId, discordUserId);
   });
@@ -943,7 +899,7 @@ export async function stealFarmPlot(viewerDiscordId: string, targetDiscordId: st
     const stolenCoins = DEC(Math.max(1, Math.floor(expectedYield * FARM_STEAL_RATE)));
     const now = new Date();
     const viewerName = viewerMember.serverDisplayName ?? viewerMember.discordUserId;
-    const targetName = targetMember.peiwan?.serverDisplayName ?? targetMember.serverDisplayName ?? targetMember.discordUserId;
+    const targetName = targetMember.serverDisplayName ?? targetMember.peiwan?.serverDisplayName ?? targetMember.discordUserId;
 
     await tx.farmProfile.update({
       where: { discordUserId: viewerProfile.discordUserId },

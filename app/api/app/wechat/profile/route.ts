@@ -2,7 +2,7 @@ import { AccountProvider, Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentDlmUser } from '@/lib/current-dlm-user';
-import { summarizeDlmUser } from '@/lib/dlm-user';
+import { dlmUserWithMember, summarizeDlmUser } from '@/lib/dlm-user';
 
 const normalizeNickname = (value: unknown) => {
   if (typeof value !== 'string') {
@@ -74,9 +74,7 @@ export async function POST(request: Request) {
         data: {
           wechatDisplayName: nickname,
         },
-        include: {
-          member: true,
-        },
+        include: dlmUserWithMember,
       });
     });
 

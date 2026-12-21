@@ -74,6 +74,7 @@ export default async function RefundableOrdersPage(props: PageProps) {
         netAmount: true,
         commissionRate: true,
         hostFromIncome: true,
+        hostFromBonus: true,
         hostFromRecharge: true,
         spendBonusExtra: true,
         spendRemainingBefore: true,
@@ -117,6 +118,7 @@ export default async function RefundableOrdersPage(props: PageProps) {
             dlmId: true,
             discordUserId: true,
             discordDisplayName: true,
+            member: { select: { serverDisplayName: true } },
             wechatDisplayName: true,
           },
         })
@@ -132,7 +134,7 @@ export default async function RefundableOrdersPage(props: PageProps) {
 
   const resolveDisplayName = (params: { discordUserId?: string | null; dlmId?: string | null }) => {
     const discordUserId = params.discordUserId?.trim() ?? '';
-    if (discordUserId) {
+    if (discordUserId && !params.dlmId) {
       const discordDisplayName = discordDisplayNameMap.get(discordUserId)?.trim();
       if (discordDisplayName) return discordDisplayName;
     }
@@ -141,6 +143,7 @@ export default async function RefundableOrdersPage(props: PageProps) {
     if (dlmId) {
       const dlmUser = dlmUserMap.get(dlmId);
       const dlmDisplayName =
+        dlmUser?.member?.serverDisplayName?.trim() ||
         dlmUser?.discordDisplayName?.trim() ||
         dlmUser?.wechatDisplayName?.trim() ||
         '';
@@ -240,6 +243,7 @@ export default async function RefundableOrdersPage(props: PageProps) {
                   <th className="px-3 py-3 text-left">陪玩到手</th>
                   <th className="px-3 py-3 text-left">抽成比例</th>
                   <th className="px-3 py-3 text-left">老板收入扣款</th>
+                  <th className="px-3 py-3 text-left">赠送余额</th>
                   <th className="px-3 py-3 text-left">老板充值扣款</th>
                   <th className="px-3 py-3 text-left">消费Buff额外</th>
                   <th className="px-3 py-3 text-left">订单返利</th>
@@ -248,7 +252,7 @@ export default async function RefundableOrdersPage(props: PageProps) {
               <tbody className="divide-y divide-white/10">
                 {records.length === 0 && (
                   <tr>
-                    <td className="px-4 py-6 text-white/60" colSpan={11}>
+                    <td className="px-4 py-6 text-white/60" colSpan={12}>
                       暂无记录。
                     </td>
                   </tr>
@@ -298,6 +302,7 @@ export default async function RefundableOrdersPage(props: PageProps) {
                       <td className="px-3 py-3">{formatNumber(record.netAmount)}</td>
                       <td className="px-3 py-3">{formatNumber(record.commissionRate)}</td>
                       <td className="px-3 py-3">{formatNumber(record.hostFromIncome)}</td>
+                      <td className="px-3 py-3">{formatNumber(record.hostFromBonus)}</td>
                       <td className="px-3 py-3">{formatNumber(record.hostFromRecharge)}</td>
                       <td className="px-3 py-3">{formatNumber(record.spendBonusExtra)}</td>
                       <td className="whitespace-normal break-words px-3 py-3">

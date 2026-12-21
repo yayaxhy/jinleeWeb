@@ -1,13 +1,14 @@
-import { DlmAdminOperationStatus, DlmAdminOperationType, Prisma } from '@prisma/client';
+import { type DlmAdminOperation, DlmAdminOperationStatus, DlmAdminOperationType, Prisma } from '@prisma/client';
 
 import { applyDlmWalletDeltaTx, getDlmWalletSnapshotTx } from '@/lib/dlm-wallet';
+import { lockDlmWalletsTx } from '@/lib/dlm-wallet-lock';
 import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import { prisma } from '@/lib/prisma';
+import { isManualRequestRace, MANUAL_WECHAT_REQUEST_CONFLICT, normalizeManualWechatRequestId } from './manual-wechat-request';
 
 const DEC = (value: Prisma.Decimal | number | string) => new Prisma.Decimal(value);
 const cleanText = (value: unknown, maxLength: number) => String(value ?? '').trim().slice(0, maxLength);
-const isUniqueConstraintError = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
+const CORRECTION_ACTION = 'CORRECT_WRONG_BOSS_RECHARGE';
 
 const asPositiveMoney = (value: unknown) => {
   const raw = String(value ?? '').trim();
@@ -24,7 +25,7 @@ export const correctManualWechatBossRecharge = async (params: {
   targetDlmId: string;
   reason: string;
 }) => {
-  const requestId = cleanText(params.requestId, 120);
+  const requestId = normalizeManualWechatRequestId(params.requestId);
   const operatorDiscordId = cleanText(params.operatorDiscordId, 32);
   const sourceOperationId = cleanText(params.sourceOperationId, 100);
   const targetDlmId = cleanText(params.targetDlmId, 100);
@@ -33,16 +34,31 @@ export const correctManualWechatBossRecharge = async (params: {
     throw new Error('请选择原充值记录和正确老板，并填写更正原因。');
   }
 
-  const previous = await prisma.dlmAdminOperation.findUnique({ where: { requestId } });
-  if (previous) {
-    if (previous.status === DlmAdminOperationStatus.COMPLETED && previous.result) {
-      return { result: previous.result as Record<string, string>, replayed: true };
+  const replay = (previous: DlmAdminOperation) => {
+    const details = previous.details as Record<string, unknown> | null;
+    const result = previous.result as Record<string, unknown> | null;
+    if (previous.type !== DlmAdminOperationType.MANUAL_WECHAT_RECHARGE ||
+        previous.sourceOperationId !== sourceOperationId || previous.operatorDiscordId !== operatorDiscordId ||
+        previous.dlmId !== targetDlmId || details?.action !== CORRECTION_ACTION ||
+        details.targetDlmId !== targetDlmId || details.reason !== reason) {
+      throw new Error(MANUAL_WECHAT_REQUEST_CONFLICT);
     }
-    throw new Error(`该请求已${previous.status === DlmAdminOperationStatus.PENDING ? '提交处理中' : '失败'}，请刷新页面后重新提交。`);
-  }
+    if (previous.status !== DlmAdminOperationStatus.COMPLETED || !result) {
+      throw new Error(`该请求已${previous.status === DlmAdminOperationStatus.PENDING ? '提交处理中' : '失败'}，请刷新页面后重新提交。`);
+    }
+    if (result.targetDlmId !== targetDlmId || typeof result.sourceDlmId !== 'string' ||
+        result.sourceDlmId !== details.sourceDlmId || typeof result.originalRechargeId !== 'string' ||
+        result.originalRechargeId !== details.originalRechargeId || !asPositiveMoney(result.amount)) {
+      throw new Error(MANUAL_WECHAT_REQUEST_CONFLICT);
+    }
+    return { result: result as Record<string, string>, replayed: true };
+  };
 
   try {
-    const result = await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
+      // Check both unique keys in the same snapshot as the wallet transfer.
+      const previous = await tx.dlmAdminOperation.findUnique({ where: { requestId } });
+      if (previous) return replay(previous);
       const sourceOperation = await tx.dlmAdminOperation.findUnique({
         where: { id: sourceOperationId },
         select: { id: true, dlmId: true, type: true, status: true, sourceOperationId: true, receiptReference: true, result: true },
@@ -66,9 +82,10 @@ export const correctManualWechatBossRecharge = async (params: {
       if (!sourceBoss || !targetBoss) throw new Error('原老板或正确老板账户不存在。');
       if (existingCorrection) throw new Error('该笔充值已更正，不能重复操作。');
 
-      for (const dlmId of [sourceOperation.dlmId, targetDlmId].sort()) {
-        await tx.$executeRaw`SELECT 1 FROM "DlmUser" WHERE "dlmId" = ${dlmId} FOR UPDATE`;
-      }
+      await lockDlmWalletsTx(tx, [
+        { dlmId: sourceOperation.dlmId, discordUserId: sourceBoss.dlmUser.discordUserId },
+        { dlmId: targetDlmId, discordUserId: targetBoss.dlmUser.discordUserId },
+      ]);
 
       const sourceBefore = await getDlmWalletSnapshotTx(tx, { dlmId: sourceOperation.dlmId, discordUserId: sourceBoss.dlmUser.discordUserId });
       if (sourceBefore.totalBalance.lt(amount)) throw new Error(`原老板当前余额不足 ¥${amount.toFixed(2)}，不能更正；请先人工核实已使用金额。`);
@@ -104,22 +121,19 @@ export const correctManualWechatBossRecharge = async (params: {
         data: {
           requestId, sourceOperationId, receiptReference: sourceOperation.receiptReference, dlmId: targetDlmId, operatorDiscordId,
           type: DlmAdminOperationType.MANUAL_WECHAT_RECHARGE, status: DlmAdminOperationStatus.COMPLETED,
-          details: { action: 'CORRECT_WRONG_BOSS_RECHARGE', reason, originalRechargeId, sourceDlmId: sourceOperation.dlmId, targetDlmId } as Prisma.InputJsonValue,
+          details: { action: CORRECTION_ACTION, reason, originalRechargeId, sourceDlmId: sourceOperation.dlmId, targetDlmId } as Prisma.InputJsonValue,
           result: resultPayload as Prisma.InputJsonValue,
         },
       });
-      return resultPayload;
+      return { result: resultPayload, replayed: false };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    return { result, replayed: false };
   } catch (error: unknown) {
-    if (isUniqueConstraintError(error)) {
+    if (isManualRequestRace(error)) {
       const racedRequest = await prisma.dlmAdminOperation.findUnique({ where: { requestId } });
-      if (racedRequest?.status === DlmAdminOperationStatus.COMPLETED && racedRequest.result) {
-        return { result: racedRequest.result as Record<string, string>, replayed: true };
-      }
-      if (await prisma.dlmAdminOperation.findUnique({ where: { sourceOperationId } })) {
-        throw new Error('该笔充值已更正，不能重复操作。');
-      }
+      if (racedRequest) return replay(racedRequest);
+      const correction = await prisma.dlmAdminOperation.findUnique({ where: { sourceOperationId } });
+      if (correction?.requestId === requestId) return replay(correction);
+      if (correction) throw new Error('该笔充值已更正，不能重复操作。');
     }
     throw error;
   }

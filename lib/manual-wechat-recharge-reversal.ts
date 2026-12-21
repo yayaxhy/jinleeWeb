@@ -3,6 +3,7 @@ import { DlmAdminOperationStatus, DlmAdminOperationType, Prisma, type PrismaClie
 import { applyDlmWalletDeltaTx, getDlmWalletSnapshotTx, lockDlmWalletForUpdateTx } from './dlm-wallet';
 import { prisma } from './prisma';
 import { recordWalletTransaction } from './wallet-ledger-write';
+import { isManualRequestRace } from './manual-wechat-request';
 
 export const MANUAL_WECHAT_REVERSAL_ACTION = 'REVERSE_MANUAL_WECHAT_OVERCHARGE';
 
@@ -60,9 +61,6 @@ const requiredText = (value: unknown, max: number) => {
   const text = value.trim();
   return text && text.length <= max ? text : null;
 };
-
-const errorCode = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
 
 const objectValue = (value: unknown): Record<string, unknown> | null =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -178,7 +176,7 @@ export async function reverseManualWechatBossRecharge(
     } catch (error) {
       // PostgreSQL rolls back every wallet/ledger write before these retries.
       // A racing identical request is then observed and replayed in the next transaction.
-      if (attempt < 2 && (errorCode(error) === 'P2034' || errorCode(error) === 'P2002')) continue;
+      if (attempt < 2 && isManualRequestRace(error)) continue;
       throw error;
     }
   }

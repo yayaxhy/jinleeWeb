@@ -1,36 +1,26 @@
 import { NextResponse } from 'next/server';
 import { getCurrentDlmUser } from '@/lib/current-dlm-user';
-import { summarizeDlmUser } from '@/lib/dlm-user';
+import { summarizeDlmUser, type DlmUserWithMember } from '@/lib/dlm-user';
 import { revokeWechatProgramSession } from '@/lib/wechat-program-session';
 import { getHomePendingTask, getHomeRecommendationIds, getMiniAvailability, getMiniNotificationSettings } from '@/lib/mini-program-account';
 
-const buildMemberPayload = (
-  member:
-    | {
-        discordUserId: string;
-        status: string;
-        serverDisplayName: string | null;
-        totalBalance: { toString(): string };
-        income: { toString(): string };
-        recharge: { toString(): string };
-        totalSpent: { toString(): string };
-      }
-    | null
-    | undefined,
-) => {
-  if (!member) {
+// Preserve the older app response shape using the same DLM wallet as user.
+const buildMemberPayload = (wallet: DlmUserWithMember) => {
+  const { member } = wallet;
+  if (!member || !wallet.discordUserId || member.discordUserId !== wallet.discordUserId) {
     return { linked: false };
   }
 
   return {
     linked: true,
-    discordUserId: member.discordUserId,
+    discordUserId: wallet.discordUserId,
     status: member.status,
     serverDisplayName: member.serverDisplayName ?? null,
-    totalBalance: member.totalBalance.toString(),
-    income: member.income.toString(),
-    recharge: member.recharge.toString(),
-    totalSpent: member.totalSpent.toString(),
+    totalBalance: wallet.totalBalance.toString(),
+    income: wallet.income.toString(),
+    bonusBalance: wallet.bonusBalance.toString(),
+    recharge: wallet.recharge.toString(),
+    totalSpent: wallet.totalSpent.toString(),
   };
 };
 
@@ -50,7 +40,7 @@ export async function GET(request: Request) {
     ok: true,
     sessionSource: currentUser.sessionSource,
     user: summarizeDlmUser(currentUser.dlmUser),
-    member: buildMemberPayload(currentUser.dlmUser.member),
+    member: buildMemberPayload(currentUser.dlmUser),
     availability,
     pendingTask,
     notificationSettings: getMiniNotificationSettings(currentUser),

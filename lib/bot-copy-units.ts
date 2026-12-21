@@ -4,6 +4,141 @@ import type { CopyUnitDefinition } from './editable-copy-units';
  * appear in more than one message; storage and runtime defaults are unchanged. */
 export const BOT_COPY_UNITS: readonly CopyUnitDefinition[] = [
   {
+    "id": "bot:message:bot.commands.loyaltyPoints.adminOnly",
+    "kind": "message",
+    "titleKey": "bot.commands.loyaltyPoints.adminOnly",
+    "keys": [
+      "bot.commands.loyaltyPoints.adminOnly"
+    ],
+    "parts": [
+      {
+        "key": "bot.commands.loyaltyPoints.adminOnly",
+        "role": "text"
+      }
+    ],
+    "source": "src/commands/loyaltyPoints.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.order",
+    "kind": "message",
+    "titleKey": "bot.loyalty.order",
+    "keys": [
+      "bot.loyalty.order"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.order",
+        "role": "text"
+      }
+    ],
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.gift",
+    "kind": "message",
+    "titleKey": "bot.loyalty.gift",
+    "keys": [
+      "bot.loyalty.gift"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.gift",
+        "role": "text"
+      }
+    ],
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.vip",
+    "kind": "message",
+    "titleKey": "bot.loyalty.vip",
+    "keys": [
+      "bot.loyalty.vip"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.vip",
+        "role": "text"
+      }
+    ],
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.catchUp",
+    "kind": "message",
+    "titleKey": "bot.loyalty.catchUp",
+    "keys": [
+      "bot.loyalty.catchUp"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.catchUp",
+        "role": "text"
+      }
+    ],
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.increase",
+    "kind": "message",
+    "titleKey": "bot.loyalty.increase",
+    "keys": [
+      "bot.loyalty.increase"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.increase",
+        "role": "text"
+      }
+    ],
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.total",
+    "kind": "message",
+    "titleKey": "bot.loyalty.total",
+    "keys": [
+      "bot.loyalty.total"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.total",
+        "role": "text"
+      }
+    ],
+    "source": "src/ui/loyaltyReceipts.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.spendBonus",
+    "kind": "message",
+    "titleKey": "bot.loyalty.spendBonus",
+    "keys": [
+      "bot.loyalty.spendBonus"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.spendBonus",
+        "role": "text"
+      }
+    ],
+    "source": "src/services/vipBenefitService.ts"
+  },
+  {
+    "id": "bot:message:bot.loyalty.otherBonus",
+    "kind": "message",
+    "titleKey": "bot.loyalty.otherBonus",
+    "keys": [
+      "bot.loyalty.otherBonus"
+    ],
+    "parts": [
+      {
+        "key": "bot.loyalty.otherBonus",
+        "role": "text"
+      }
+    ],
+    "source": "src/services/vipBenefitService.ts"
+  },
+  {
     "id": "bot:ui.orderEmbeds:order_request_sent_successfully_embed",
     "kind": "card",
     "titleKey": "bot.ui.orderEmbeds.fc96d727c",

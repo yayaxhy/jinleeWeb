@@ -320,6 +320,7 @@ export async function buildBossPortrait(bossId: string, sampleSize = 50): Promis
     select: {
       dlmId: true,
       discordUserId: true,
+      member: {select: { discordUserId: true, serverDisplayName: true }},
       discordDisplayName: true,
       wechatDisplayName: true,
       totalSpent: true,
@@ -327,10 +328,12 @@ export async function buildBossPortrait(bossId: string, sampleSize = 50): Promis
     },
   });
   const bossDlmId = bossDlmUser?.dlmId ?? null;
+  const member = bossDlmUser?.member;
+  const profileKey = member?.discordUserId ?? bossId;
   const orderHostWhere: Prisma.OrderWhereInput =
     bossDlmId != null
       ? {
-          OR: [{ hostId: bossId }, { hostDlmId: bossDlmId }],
+          OR: [{ hostId: profileKey, hostDlmId: null }, { hostDlmId: bossDlmId }],
           status: OrderStatus.ENDED,
           createdAt: newEntityOnlyTime(),
         }
@@ -340,21 +343,13 @@ export async function buildBossPortrait(bossId: string, sampleSize = 50): Promis
           createdAt: newEntityOnlyTime(),
         };
 
-  const [member, totalRequestCount, requestLogs, totalEndedOrderCount, endedOrders, firstRequest, firstOrder] =
+  const [totalRequestCount, requestLogs, totalEndedOrderCount, endedOrders, firstRequest, firstOrder] =
     await Promise.all([
-      prisma.member.findUnique({
-        where: { discordUserId: bossId },
-        select: {
-          serverDisplayName: true,
-          totalSpent: true,
-          totalBalance: true,
-        },
-      }),
       prisma.orderRequestLog.count({
-        where: { ownerId: bossId, createdAt: newEntityOnlyTime() },
+        where: { ownerId: profileKey, createdAt: newEntityOnlyTime() },
       }),
       prisma.orderRequestLog.findMany({
-        where: { ownerId: bossId, createdAt: newEntityOnlyTime() },
+        where: { ownerId: profileKey, createdAt: newEntityOnlyTime() },
         orderBy: { createdAt: 'desc' },
         take,
         select: {
@@ -394,13 +389,13 @@ export async function buildBossPortrait(bossId: string, sampleSize = 50): Promis
         },
       }),
       prisma.orderRequestLog.findFirst({
-        where: { ownerId: bossId, createdAt: newEntityOnlyTime() },
+        where: { ownerId: profileKey, createdAt: newEntityOnlyTime() },
         orderBy: { createdAt: 'asc' },
         select: { createdAt: true },
       }),
       prisma.order.findFirst({
         where: bossDlmId != null
-          ? { OR: [{ hostId: bossId }, { hostDlmId: bossDlmId }], createdAt: newEntityOnlyTime() }
+          ? { OR: [{ hostId: profileKey, hostDlmId: null }, { hostDlmId: bossDlmId }], createdAt: newEntityOnlyTime() }
           : { hostId: bossId, createdAt: newEntityOnlyTime() },
         orderBy: { createdAt: 'asc' },
         select: { createdAt: true },
@@ -416,8 +411,8 @@ export async function buildBossPortrait(bossId: string, sampleSize = 50): Promis
     || requestLogs.find((row) => row.ownerDisplayName?.trim())?.ownerDisplayName?.trim()
     || bossId;
 
-  const totalSpent = toNumber(member?.totalSpent ?? bossDlmUser?.totalSpent);
-  const totalBalance = toNumber(member?.totalBalance ?? bossDlmUser?.totalBalance);
+  const totalSpent = toNumber(bossDlmUser?.totalSpent);
+  const totalBalance = toNumber(bossDlmUser?.totalBalance);
 
   const gameSignals = new Map<PortraitGameKey, GameSignal>();
   const rankCounts = new Map<string, number>();
@@ -555,7 +550,7 @@ export async function buildBossPortrait(bossId: string, sampleSize = 50): Promis
       : null;
 
   return {
-    bossId,
+    bossId: profileKey,
     displayName,
     totalSpent,
     totalBalance,
@@ -597,7 +592,7 @@ export async function buildAndStoreBossPortrait(bossId: string, sampleSize = 50)
   if (!portrait) return null;
 
   await prisma.bossProfile.upsert({
-    where: { bossId },
+    where: { bossId: portrait.bossId },
     update: {
       displayName: portrait.displayName,
       spendLevelLabel: portrait.spendLevelLabel,
@@ -620,7 +615,7 @@ export async function buildAndStoreBossPortrait(bossId: string, sampleSize = 50)
       firstSeenAt: portrait.firstSeenAt,
     },
     create: {
-      bossId,
+      bossId: portrait.bossId,
       displayName: portrait.displayName,
       spendLevelLabel: portrait.spendLevelLabel,
       styleLabel: portrait.styleLabel,
@@ -668,7 +663,7 @@ export async function listStoredBossPortraits(limit = 500): Promise<StoredBossPo
 
   return rows.map((row) => ({
     bossId: row.bossId,
-    displayName: row.displayName?.trim() || row.member?.serverDisplayName?.trim() || row.bossId,
+    displayName: row.member?.serverDisplayName?.trim() || row.displayName?.trim() || row.bossId,
     spendLevelLabel: row.spendLevelLabel?.trim() || '未标注',
     styleLabel: row.styleLabel?.trim() || '未标注',
     preferredCompanionLabel: row.preferredCompanionLabel?.trim() || '未标注',

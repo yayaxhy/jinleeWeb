@@ -1,10 +1,13 @@
 import { AccountProvider, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { isDiscordSnowflake } from './discord-id';
+import { resolveDiscordLoginDisplayName } from './discord-login-display-name';
+import { lockWechatIdentitiesTx } from './wechat-identity-transaction';
 import { generateDlmId } from '@/lib/dlm-id';
 import { getHighestVipLevelByTotalSpent, getVipLevelLabel } from '@/lib/vip-levels';
 
-const dlmUserWithMember = {
-  member: true,
+export const dlmUserWithMember = {
+  member: { select: { discordUserId: true, serverDisplayName: true, avatarUrl: true, status: true } },
 } satisfies Prisma.DlmUserInclude;
 
 export type DlmUserWithMember = Prisma.DlmUserGetPayload<{
@@ -13,7 +16,10 @@ export type DlmUserWithMember = Prisma.DlmUserGetPayload<{
 
 type EnsureDiscordDlmUserInput = {
   discordUserId: string;
-  displayName?: string | null;
+  username: string;
+  guildNickname?: string | null;
+  guildAvatarUrl?: string | null;
+  displayName: string;
   avatarUrl?: string | null;
   profile?: Prisma.InputJsonValue;
 };
@@ -86,27 +92,29 @@ const buildBindingPatch = (
 };
 
 export const summarizeDlmUser = (user: DlmUserWithMember) => {
-  const displayName = user.discordDisplayName ?? user.member?.serverDisplayName ?? user.wechatDisplayName ?? null;
-  const avatarUrl = user.discordAvatarUrl ?? user.wechatAvatarUrl ?? null;
-  const totalBalance = user.member?.totalBalance ?? user.totalBalance;
-  const income = user.member?.income ?? user.income;
-  const recharge = user.member?.recharge ?? user.recharge;
-  const totalSpent = user.member?.totalSpent ?? user.totalSpent;
-  const loyaltyPoints = user.loyaltyPoints;
+  // Custody records are still attached by DLM ID. A detached profile never
+  // supplies a Discord login identity or a public guild profile.
+  const member = user.discordUserId && user.member?.discordUserId === user.discordUserId ? user.member : null;
+  const discordDisplayName = member?.serverDisplayName ?? user.discordDisplayName ?? null;
+  const discordAvatarUrl = member?.avatarUrl ?? user.discordAvatarUrl ?? null;
+  const displayName = discordDisplayName ?? user.wechatDisplayName ?? null;
+  const avatarUrl = discordAvatarUrl ?? user.wechatAvatarUrl ?? null;
+  const { totalBalance, income, bonusBalance, recharge, totalSpent, loyaltyPoints } = user;
   const vipLevel = getHighestVipLevelByTotalSpent(totalSpent.toString());
 
   return {
     displayName,
     avatarUrl,
-    discordDisplayName: user.discordDisplayName ?? user.member?.serverDisplayName ?? null,
-    discordAvatarUrl: user.discordAvatarUrl ?? null,
+    discordDisplayName,
+    discordAvatarUrl,
     wechatDisplayName: user.wechatDisplayName ?? null,
     wechatAvatarUrl: user.wechatAvatarUrl ?? null,
     memberLinked: Boolean(user.discordUserId),
     discordUserId: user.discordUserId ?? null,
-    memberStatus: user.member?.status ?? null,
+    memberStatus: member?.status ?? null,
     totalBalance: totalBalance.toString(),
     income: income.toString(),
+    bonusBalance: bonusBalance.toString(),
     recharge: recharge.toString(),
     totalSpent: totalSpent.toString(),
     loyaltyPoints: loyaltyPoints.toString(),
@@ -119,77 +127,77 @@ export const summarizeDlmUser = (user: DlmUserWithMember) => {
   };
 };
 
+// Call only after verifying the Discord OAuth identity. Background member
+// creation links a zero-balance DLM account without granting login credentials.
 export const ensureDlmUserForDiscordMember = async ({
-  discordUserId,
-  displayName,
-  avatarUrl,
-  profile,
+  discordUserId, username, displayName, avatarUrl, guildNickname, guildAvatarUrl, profile,
 }: EnsureDiscordDlmUserInput): Promise<DlmUserWithMember> => {
+  if (!isDiscordSnowflake(discordUserId)) throw new Error('discord_oauth');
   return prisma.$transaction(async (tx) => {
-    const existingBinding = await tx.accountBinding.findUnique({
-      where: {
-        provider_providerUserId: {
-          provider: AccountProvider.DISCORD,
-          providerUserId: discordUserId,
-        },
-      },
-      include: {
-        dlmUser: {
-          include: dlmUserWithMember,
-        },
-      },
-    });
-
-    if (existingBinding) {
-      await tx.accountBinding.update({
-        where: { id: existingBinding.id },
-        data: buildBindingPatch(profile),
-      });
-
-      return tx.dlmUser.update({
-        where: { dlmId: existingBinding.dlmId },
-        data: {
-          ...buildDiscordProfilePatch(displayName, avatarUrl),
-          discordUserId: existingBinding.dlmUser.discordUserId ?? discordUserId,
-        },
-        include: dlmUserWithMember,
-      });
-    }
-
-    const reusableUser = await tx.dlmUser.findUnique({
+    const lock = 'discord-identity:' + discordUserId;
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${lock}, 0))`;
+    const [owner] = await tx.$queryRaw<{ dlmId: string }[]>`
+      SELECT "dlmId" FROM "DlmUser" WHERE "discordUserId" = ${discordUserId} FOR UPDATE
+    `;
+    const member = await tx.member.findUnique({
       where: { discordUserId },
-      include: dlmUserWithMember,
-    });
-
-    const dlmUser = reusableUser
-      ? await tx.dlmUser.update({
-          where: { dlmId: reusableUser.dlmId },
-          data: {
-            ...buildDiscordProfilePatch(displayName, avatarUrl),
-            discordUserId,
-          },
-          include: dlmUserWithMember,
-        })
-      : await tx.dlmUser.create({
-          data: {
-            dlmId: generateDlmId(),
-            discordUserId,
-            ...buildDiscordProfilePatch(displayName, avatarUrl),
-          },
-          include: dlmUserWithMember,
-        });
-
-    await tx.accountBinding.create({
-      data: {
-        dlmId: dlmUser.dlmId,
-        provider: AccountProvider.DISCORD,
-        providerUserId: discordUserId,
-        lastLoginAt: new Date(),
-        ...(profile !== undefined ? { profile } : {}),
+      select: {
+        dlmId: true, serverDisplayName: true, discordUsername: true, avatarUrl: true,
+        dlmUser: { select: { discordDisplayName: true, discordAvatarUrl: true } },
+        peiwan: { select: { serverDisplayName: true } },
       },
     });
-
-    return dlmUser;
+    const key = { provider: AccountProvider.DISCORD, providerUserId: discordUserId };
+    const binding = await tx.accountBinding.findUnique({
+      where: { provider_providerUserId: key }, select: { id: true, dlmId: true },
+    });
+    if (member?.dlmId !== owner?.dlmId || (binding && binding.dlmId !== owner?.dlmId)) {
+      throw new Error('discord_oauth');
+    }
+    const serverDisplayName = resolveDiscordLoginDisplayName({
+      guildNickname, memberDisplayName: member?.serverDisplayName,
+      dlmDisplayName: member?.dlmUser.discordDisplayName,
+      peiwanDisplayName: member?.peiwan?.serverDisplayName, globalName: displayName, username,
+    });
+    const guildProfile = {
+      serverDisplayName, discordUsername: username,
+      ...(guildAvatarUrl === undefined ? {} : { avatarUrl: guildAvatarUrl }),
+    };
+    let dlmId: string;
+    if (!member) {
+      // Explicit login may register a new identity after retirement. The
+      // insert trigger allocates the account, never a duplicate wallet.
+      await tx.$executeRaw`SELECT set_config('app.allow_retired_discord_registration', 'on', true)`;
+      const created = await tx.member.create({
+        data: { discordUserId, ...guildProfile }, select: { dlmId: true },
+      });
+      dlmId = created.dlmId;
+    } else {
+      dlmId = member.dlmId;
+      if (member.serverDisplayName !== serverDisplayName || member.discordUsername !== username ||
+          (guildAvatarUrl !== undefined && guildAvatarUrl !== member.avatarUrl)) {
+        await tx.member.update({
+          where: { discordUserId, dlmId }, data: guildProfile,
+        });
+      }
+    }
+    if (binding) {
+      await tx.accountBinding.update({
+        where: { id: binding.id, dlmId }, data: buildBindingPatch(profile),
+      });
+    } else {
+      await tx.accountBinding.create({ data: {
+        dlmId, ...key, lastLoginAt: new Date(), ...(profile !== undefined ? { profile } : {}),
+      } });
+    }
+    const where = { dlmId, discordUserId };
+    if (member && member.dlmUser.discordDisplayName === displayName &&
+        (avatarUrl === undefined || member.dlmUser.discordAvatarUrl === avatarUrl)) {
+      return tx.dlmUser.findUniqueOrThrow({ where, include: dlmUserWithMember });
+    }
+    return tx.dlmUser.update({
+      where, data: buildDiscordProfilePatch(displayName, avatarUrl), include: dlmUserWithMember,
+    });
   });
 };
 
@@ -201,6 +209,9 @@ export const ensureDlmUserForWechatProgram = async ({
   profile,
 }: EnsureWechatProgramDlmUserInput): Promise<{ dlmUser: DlmUserWithMember; bindingId: string }> => {
   return prisma.$transaction(async (tx) => {
+    await lockWechatIdentitiesTx(tx, {
+      providerKeys: [{ provider: AccountProvider.WECHAT_MINIPROGRAM, providerUserId: openId }], unionIds: [unionId],
+    });
     const existingBinding = await tx.accountBinding.findUnique({
       where: {
         provider_providerUserId: {
@@ -290,6 +301,9 @@ export const ensureDlmUserForWechatWeb = async ({
   profile,
 }: EnsureWechatWebDlmUserInput): Promise<{ dlmUser: DlmUserWithMember; bindingId: string }> => {
   return prisma.$transaction(async (tx) => {
+    await lockWechatIdentitiesTx(tx, {
+      providerKeys: [{ provider: AccountProvider.WECHAT_WEB, providerUserId: openId }], unionIds: [unionId],
+    });
     const existingBinding = await tx.accountBinding.findUnique({
       where: {
         provider_providerUserId: {

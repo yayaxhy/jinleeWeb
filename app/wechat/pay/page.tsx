@@ -12,8 +12,8 @@ export default async function WechatPayPage() {
   }
 
   const username =
-    currentUser.dlmUser.discordDisplayName ??
     currentUser.dlmUser.member?.serverDisplayName ??
+    currentUser.dlmUser.discordDisplayName ??
     currentUser.dlmUser.wechatDisplayName ??
     '微信用户';
 

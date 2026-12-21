@@ -16,16 +16,19 @@ export async function resolveFarmSession(session: AppSession | null, host?: stri
 
   const member = preferredDiscordId
     ? await prisma.member.findUnique({
-        where: { discordUserId: preferredDiscordId },
+        where: { discordUserId: preferredDiscordId, dlmUser: { discordUserId: preferredDiscordId } },
         select: {
           discordUserId: true,
+          dlmId: true,
           serverDisplayName: true,
         },
       })
     : await prisma.member.findFirst({
+        where: { dlmUser: { discordUserId: { not: null } } },
         orderBy: [{ discordUserId: 'asc' }],
         select: {
           discordUserId: true,
+          dlmId: true,
           serverDisplayName: true,
         },
       });
@@ -34,6 +37,7 @@ export async function resolveFarmSession(session: AppSession | null, host?: stri
 
   return {
     discordId: member.discordUserId,
+    dlmId: member.dlmId,
     username: member.serverDisplayName ?? 'Local Farm Dev',
     discriminator: null,
     avatar: null,

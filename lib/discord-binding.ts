@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { previewAccountMigrationTx, executeAccountMigrationTx, emptyAccountMigrationRoleSnapshot } from './account-migration';
+import { previewAccountMigrationTx, executeAccountMigrationTx, emptyAccountMigrationRoleSnapshot, mergeWechatOnlyHistoryTx } from './account-migration';
+import { migrationJson } from './account-migration-records';
+import { migrationHash } from './account-migration-policy';
+import { lockWechatOwnersTx } from './wechat-identity-transaction';
+import { lockDiscordIdentitiesTx, moveDiscordMemberTx } from './discord-member-identity';
+import { lockManualQuotaOwnersTx } from './manual-quota-transfer';
 import { AccountProvider, MemberStatus, PointShopCartStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { lockDlmWalletsTx } from './dlm-wallet-lock';
@@ -189,65 +194,18 @@ async function mergeLotteryPityTx(
   });
 }
 
-async function syncDiscordMirrorDataTx(
+async function syncWithdrawalAccountsTx(
   tx: Prisma.TransactionClient,
   params: {
     dlmId: string;
     discordUserId: string;
-    discordDisplayName?: string | null;
-    discordAvatarUrl?: string | null;
-    discordProfile?: Prisma.InputJsonValue;
-    mergedWallet: {
-      totalBalance: Prisma.Decimal;
-      income: Prisma.Decimal;
-      recharge: Prisma.Decimal;
-      totalSpent: Prisma.Decimal;
-      loyaltyPoints: Prisma.Decimal;
-    };
     mergedWithdrawAccounts: {
       withdrawAccount1: string | null;
       withdrawAccount2: string | null;
       withdrawAccount3: string | null;
     };
-    fallbackMemberDisplayName?: string | null;
   },
 ) {
-  const effectiveDisplayName = params.discordDisplayName ?? params.fallbackMemberDisplayName ?? null;
-
-  await tx.member.update({
-    where: { discordUserId: params.discordUserId },
-    data: {
-      serverDisplayName: effectiveDisplayName,
-      totalBalance: params.mergedWallet.totalBalance,
-      income: params.mergedWallet.income,
-      recharge: params.mergedWallet.recharge,
-      totalSpent: params.mergedWallet.totalSpent,
-    },
-  });
-
-  await tx.pEIWAN
-    .update({
-      where: { discordUserId: params.discordUserId },
-      data: {
-        serverDisplayName: effectiveDisplayName,
-        balance: params.mergedWallet.totalBalance,
-      },
-    })
-    .catch(() => {});
-
-  await tx.loyaltyPoint.upsert({
-    where: { discordUserId: params.discordUserId },
-    create: {
-      discordUserId: params.discordUserId,
-      dlmId: params.dlmId,
-      points: params.mergedWallet.loyaltyPoints,
-    },
-    update: {
-      dlmId: params.dlmId,
-      points: params.mergedWallet.loyaltyPoints,
-    },
-  });
-
   await tx.withdrawalAccount.upsert({
     where: { discordUserId: params.discordUserId },
     create: {
@@ -264,44 +222,17 @@ async function syncDiscordMirrorDataTx(
       account3: params.mergedWithdrawAccounts.withdrawAccount3,
     },
   });
-
-  await tx.accountBinding.upsert({
-    where: {
-      provider_providerUserId: {
-        provider: AccountProvider.DISCORD,
-        providerUserId: params.discordUserId,
-      },
-    },
-    create: {
-      dlmId: params.dlmId,
-      provider: AccountProvider.DISCORD,
-      providerUserId: params.discordUserId,
-      lastLoginAt: new Date(),
-      ...(params.discordProfile !== undefined ? { profile: params.discordProfile } : {}),
-    },
-    update: {
-      dlmId: params.dlmId,
-      lastLoginAt: new Date(),
-      ...(params.discordProfile !== undefined ? { profile: params.discordProfile } : {}),
-    },
-  });
 }
 
 export async function mergeWechatProgramDlmUserIntoDiscordDlmUser(params: {
   sourceDlmId: string;
   targetWechatDlmId: string;
   discordUserId: string;
-  discordDisplayName?: string | null;
-  discordAvatarUrl?: string | null;
-  discordProfile?: Prisma.InputJsonValue;
 }) {
   return mergeWechatProgramDlmUserIntoDlmUser({
     canonicalDlmId: params.sourceDlmId,
     incomingWechatDlmId: params.targetWechatDlmId,
     discordUserId: params.discordUserId,
-    discordDisplayName: params.discordDisplayName,
-    discordAvatarUrl: params.discordAvatarUrl,
-    discordProfile: params.discordProfile,
   });
 }
 
@@ -309,11 +240,20 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
   canonicalDlmId: string;
   incomingWechatDlmId: string;
   discordUserId?: string | null;
-  discordDisplayName?: string | null;
-  discordAvatarUrl?: string | null;
-  discordProfile?: Prisma.InputJsonValue;
 }) {
   return prisma.$transaction(async (tx) => {
+    await lockWechatOwnersTx(tx, [params.canonicalDlmId, params.incomingWechatDlmId]);
+    // Verify the participants, then read balances only after taking both locks.
+    // A recharge or award completing while we wait must be included exactly once.
+    const identity = {dlmId: true, discordUserId: true} as const;
+    const [target, source] = await Promise.all([
+      tx.dlmUser.findUnique({where: {dlmId: params.canonicalDlmId}, select: identity}),
+      tx.dlmUser.findUnique({where: {dlmId: params.incomingWechatDlmId}, select: identity}),
+    ]);
+    if (!target) throw new ChannelBindingError('canonical_user_not_found');
+    if (!source) throw new ChannelBindingError('wechat_user_not_found');
+    await lockDiscordIdentitiesTx(tx, [target.discordUserId, source.discordUserId].filter((id): id is string => !!id));
+    await lockDlmWalletsTx(tx, [target, source]);
     const [canonicalDlmUser, incomingDlmUser] = await Promise.all([
       tx.dlmUser.findUnique({
         where: { dlmId: params.canonicalDlmId },
@@ -337,16 +277,32 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
       return canonicalDlmUser;
     }
 
-    // Compatibility only: old self-unlinks parked this account's owned rows
-    // under a custody Member. Reuse the existing complete mover for those rows;
-    // ordinary binding continues through the original implementation below.
+    // A WeChat proof does not authorize releasing another live Discord
+    // identity. Only the separately authenticated canonical identity may bind.
+    if (incomingDlmUser.discordUserId || (params.discordUserId && params.discordUserId !== canonicalDlmUser.discordUserId) ||
+        incomingDlmUser.accountBindings.some(binding => binding.provider === AccountProvider.DISCORD)) {
+      throw new ChannelBindingError('bind_failed');
+    }
+    const incomingWechatBindings = incomingDlmUser.accountBindings.filter(
+      (binding) => binding.provider === AccountProvider.WECHAT_MINIPROGRAM,
+    );
+    if (!incomingWechatBindings.length) throw new ChannelBindingError('wechat_binding_not_found');
+    const conflictingWechatBinding = canonicalDlmUser.accountBindings.find(
+      (binding) => binding.provider === AccountProvider.WECHAT_MINIPROGRAM &&
+        !incomingWechatBindings.some(
+          (incomingBinding) => incomingBinding.providerUserId === binding.providerUserId,
+        ),
+    );
+    if (conflictingWechatBinding) throw new ChannelBindingError('dlm_user_already_bound_to_other_wechat');
+
+    // A detached DLM still owns its guild profile and all its historical FKs.
+    // Move them with the full merger rather than dropping or duplicating them.
     const detached = await tx.detachedDiscordAccount.findUnique({
       where: { ownerDlmId: incomingDlmUser.dlmId },
     });
     if (detached) {
-      if (incomingDlmUser.discordUserId || !canonicalDlmUser.discordUserId ||
-          (params.discordUserId && params.discordUserId !== canonicalDlmUser.discordUserId) ||
-          !incomingDlmUser.accountBindings.some(binding => binding.provider === AccountProvider.WECHAT_MINIPROGRAM)) {
+      if (!canonicalDlmUser.discordUserId || incomingDlmUser.member?.discordUserId !== detached.memberKey ||
+          incomingDlmUser.member?.dlmId !== incomingDlmUser.dlmId) {
         throw new ChannelBindingError('bind_failed');
       }
       const input = {
@@ -363,47 +319,36 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
       return tx.dlmUser.findUniqueOrThrow({ where: { dlmId: canonicalDlmUser.dlmId }, include: dlmUserWithMemberAndBindings });
     }
 
-    const incomingWechatBindings = incomingDlmUser.accountBindings.filter(
-      (binding) => binding.provider === AccountProvider.WECHAT_MINIPROGRAM,
-    );
+    if (incomingDlmUser.member) throw new ChannelBindingError('bind_failed');
+    const canonicalDiscordUserId = canonicalDlmUser.discordUserId;
 
-    if (!incomingWechatBindings.length) {
-      throw new ChannelBindingError('wechat_binding_not_found');
-    }
-
-    const conflictingWechatBinding = canonicalDlmUser.accountBindings.find(
-      (binding) =>
-        binding.provider === AccountProvider.WECHAT_MINIPROGRAM &&
-        !incomingWechatBindings.some(
-          (incomingBinding) => incomingBinding.providerUserId === binding.providerUserId,
-        ),
-    );
-
-    if (conflictingWechatBinding) {
-      throw new ChannelBindingError('dlm_user_already_bound_to_other_wechat');
-    }
-
-    const canonicalDiscordUserId = params.discordUserId ?? canonicalDlmUser.discordUserId ?? null;
-    const canonicalDiscordDisplayName =
-      params.discordDisplayName ??
-      canonicalDlmUser.discordDisplayName ??
-      canonicalDlmUser.member?.serverDisplayName ??
-      null;
-    const canonicalDiscordAvatarUrl = params.discordAvatarUrl ?? canonicalDlmUser.discordAvatarUrl ?? null;
-
-    await lockDlmWalletsTx(tx, [canonicalDlmUser, incomingDlmUser]);
     // Capture each wallet's history while it still owns its original orders.
     // Both locks are held until the merge and its new checkpoint commit.
     const [{ at }] = await tx.$queryRaw<Array<{ at: Date }>>
       `SELECT date_trunc('milliseconds', clock_timestamp()) AS at`;
     const beforeTarget = await syncOrderFundingTx(tx, canonicalDlmUser,
-      DEC(canonicalDlmUser.member?.totalBalance ?? canonicalDlmUser.totalBalance), at);
+      DEC(canonicalDlmUser.totalBalance), at);
     const beforeSource = await syncOrderFundingTx(tx, incomingDlmUser, DEC(incomingDlmUser.totalBalance), at);
 
     await mergeOpenPointShopCartsTx(tx, {
       canonicalDlmId: canonicalDlmUser.dlmId,
       incomingDlmId: incomingDlmUser.dlmId,
       canonicalDiscordUserId,
+    });
+
+    const migrationId = randomUUID();
+    const snapshot = migrationJson({ source: incomingDlmUser, target: canonicalDlmUser });
+    await tx.accountMigration.create({ data: {
+      id: migrationId, mode: 'WECHAT_BIND',
+      sourceDlmId: incomingDlmUser.dlmId, targetDlmId: canonicalDlmUser.dlmId,
+      targetDiscordId: canonicalDiscordUserId, previewHash: migrationHash(snapshot),
+      snapshot, result: { dlmId: canonicalDlmUser.dlmId }, rolePlan: {}, rolesStatus: 'COMPLETED',
+    } });
+    await mergeWechatOnlyHistoryTx(tx, incomingDlmUser.dlmId, canonicalDlmUser.dlmId, migrationId);
+
+    await tx.giftLoyaltyOwner.updateMany({
+      where: { dlmId: incomingDlmUser.dlmId },
+      data: { dlmId: canonicalDlmUser.dlmId },
     });
 
     await Promise.all([
@@ -427,13 +372,26 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
         where: { hostDlmId: incomingDlmUser.dlmId },
         data: { hostDlmId: canonicalDlmUser.dlmId },
       }),
-      tx.orderAudit.updateMany({
-        where: { hostDlmId: incomingDlmUser.dlmId },
-        data: { hostDlmId: canonicalDlmUser.dlmId },
+      tx.authLoginEvent.updateMany({
+        where: { dlmId: incomingDlmUser.dlmId }, data: { dlmId: canonicalDlmUser.dlmId },
       }),
-      tx.orderAudit.updateMany({
-        where: { workerDlmId: incomingDlmUser.dlmId },
-        data: { workerDlmId: canonicalDlmUser.dlmId },
+      tx.dlmAdminOperation.updateMany({
+        where: { dlmId: incomingDlmUser.dlmId }, data: { dlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.guildNotification.updateMany({
+        where: { dlmId: incomingDlmUser.dlmId }, data: { dlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.webPushSubscription.updateMany({
+        where: { dlmId: incomingDlmUser.dlmId }, data: { dlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.dispatchRequest.updateMany({
+        where: { ownerDlmId: incomingDlmUser.dlmId }, data: { ownerDlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.dispatchCandidate.updateMany({
+        where: { workerDlmId: incomingDlmUser.dlmId }, data: { workerDlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.miniMessage.updateMany({
+        where: { senderDlmId: incomingDlmUser.dlmId }, data: { senderDlmId: canonicalDlmUser.dlmId },
       }),
       tx.zPayRechargeOrder.updateMany({
         where: { dlmId: incomingDlmUser.dlmId },
@@ -503,10 +461,6 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
           discordUserId: canonicalDiscordUserId,
         },
       }),
-      tx.pointShopOrder.updateMany({
-        where: { dlmId: incomingDlmUser.dlmId },
-        data: { dlmId: canonicalDlmUser.dlmId },
-      }),
       tx.pointShopGrant.updateMany({
         where: { dlmId: incomingDlmUser.dlmId },
         data: { dlmId: canonicalDlmUser.dlmId },
@@ -514,6 +468,18 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
       tx.pointShopGrant.updateMany({
         where: { consumeTargetDlmId: incomingDlmUser.dlmId },
         data: { consumeTargetDlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.redEnvelope.updateMany({
+        where: { creatorDlmId: incomingDlmUser.dlmId },
+        data: { creatorDlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.loyaltySpend.updateMany({
+        where: { dlmId: incomingDlmUser.dlmId },
+        data: { dlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.loyaltyLedger.updateMany({
+        where: { dlmId: incomingDlmUser.dlmId },
+        data: { dlmId: canonicalDlmUser.dlmId },
       }),
       tx.pointShopPointLedger.updateMany({
         where: { dlmId: incomingDlmUser.dlmId },
@@ -526,12 +492,7 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
     await tx.order.updateMany({
       where: {
         status: { in: ['PENDING', 'RUNNING'] },
-        OR: [
-          { hostDlmId: canonicalDlmUser.dlmId },
-          ...(incomingDlmUser.discordUserId
-            ? [{ hostDlmId: null, hostId: incomingDlmUser.discordUserId }]
-            : []),
-        ],
+        hostDlmId: canonicalDlmUser.dlmId,
       },
       data: { hostDlmId: canonicalDlmUser.dlmId, hostId: canonicalDiscordUserId },
     });
@@ -543,16 +504,18 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
     });
 
     const canonicalWallet = {
-      totalBalance: DEC(canonicalDlmUser.member?.totalBalance ?? canonicalDlmUser.totalBalance),
-      income: DEC(canonicalDlmUser.member?.income ?? canonicalDlmUser.income),
-      recharge: DEC(canonicalDlmUser.member?.recharge ?? canonicalDlmUser.recharge),
-      totalSpent: DEC(canonicalDlmUser.member?.totalSpent ?? canonicalDlmUser.totalSpent),
+      totalBalance: DEC(canonicalDlmUser.totalBalance),
+      income: DEC(canonicalDlmUser.income),
+      bonusBalance: DEC(canonicalDlmUser.bonusBalance),
+      recharge: DEC(canonicalDlmUser.recharge),
+      totalSpent: DEC(canonicalDlmUser.totalSpent),
       loyaltyPoints: DEC(canonicalDlmUser.loyaltyPoints),
     };
 
     const incomingWallet = {
       totalBalance: DEC(incomingDlmUser.totalBalance),
       income: DEC(incomingDlmUser.income),
+      bonusBalance: DEC(incomingDlmUser.bonusBalance),
       recharge: DEC(incomingDlmUser.recharge),
       totalSpent: DEC(incomingDlmUser.totalSpent),
       loyaltyPoints: DEC(incomingDlmUser.loyaltyPoints),
@@ -561,6 +524,7 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
     const mergedWallet = {
       totalBalance: mergeWalletField(canonicalWallet.totalBalance, incomingWallet.totalBalance),
       income: mergeWalletField(canonicalWallet.income, incomingWallet.income),
+      bonusBalance: mergeWalletField(canonicalWallet.bonusBalance, incomingWallet.bonusBalance),
       recharge: mergeWalletField(canonicalWallet.recharge, incomingWallet.recharge),
       totalSpent: mergeWalletField(canonicalWallet.totalSpent, incomingWallet.totalSpent),
       loyaltyPoints: mergeWalletField(canonicalWallet.loyaltyPoints, incomingWallet.loyaltyPoints),
@@ -582,31 +546,22 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
     };
 
     if (canonicalDiscordUserId) {
-      await syncDiscordMirrorDataTx(tx, {
-        dlmId: canonicalDlmUser.dlmId,
-        discordUserId: canonicalDiscordUserId,
-        discordDisplayName: canonicalDiscordDisplayName,
-        discordAvatarUrl: canonicalDiscordAvatarUrl,
-        discordProfile: params.discordProfile,
-        mergedWallet,
-        mergedWithdrawAccounts,
-        fallbackMemberDisplayName: canonicalDlmUser.member?.serverDisplayName ?? null,
+      await syncWithdrawalAccountsTx(tx, {
+        dlmId: canonicalDlmUser.dlmId, discordUserId: canonicalDiscordUserId, mergedWithdrawAccounts,
       });
     }
 
+    await tx.$executeRaw`SELECT set_config('dlm.loyalty_reason', 'MERGE', true), set_config('bot.skip_recharge_notify', 'true', true)`;
     await tx.dlmUser.update({
       where: { dlmId: canonicalDlmUser.dlmId },
       data: {
-        discordUserId: canonicalDiscordUserId,
-        discordDisplayName: canonicalDiscordDisplayName,
-        discordAvatarUrl: canonicalDiscordAvatarUrl,
         wechatDisplayName: pickPreferred(
           canonicalDlmUser.wechatDisplayName,
           incomingDlmUser.wechatDisplayName,
         ),
         wechatAvatarUrl: pickPreferred(canonicalDlmUser.wechatAvatarUrl, incomingDlmUser.wechatAvatarUrl),
-        totalBalance: mergedWallet.totalBalance,
         income: mergedWallet.income,
+        bonusBalance: mergedWallet.bonusBalance,
         recharge: mergedWallet.recharge,
         totalSpent: mergedWallet.totalSpent,
         loyaltyPoints: mergedWallet.loyaltyPoints,
@@ -614,6 +569,7 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
       },
     });
 
+    await tx.$executeRaw`SELECT set_config('dlm.loyalty_reason', '', true)`;
     const activeOrderIds = [...beforeTarget.orders.keys(), ...beforeSource.orders.keys()];
     if (activeOrderIds.length) {
       // The target's internal merge credit moves funds already accounted for
@@ -637,6 +593,11 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
       where: { currentDlmId: incomingDlmUser.dlmId },
       data: { currentDlmId: canonicalDlmUser.dlmId, currentDiscordId: canonicalDiscordUserId },
     });
+    await tx.accountOwnership.create({ data: {
+      identityKind: 'DLM', identityKey: incomingDlmUser.dlmId, originalDlmId: incomingDlmUser.dlmId,
+      currentDlmId: canonicalDlmUser.dlmId, currentDiscordId: canonicalDiscordUserId,
+      migrationId, retiredAt: at,
+    } });
     await tx.dlmUser.delete({
       where: { dlmId: incomingDlmUser.dlmId },
     });
@@ -653,6 +614,13 @@ export async function unbindDlmUserChannel(params: {
   provider: AccountProvider;
 }) {
   return prisma.$transaction(async (tx) => {
+    await lockWechatOwnersTx(tx, [params.dlmId]);
+    const before = await tx.dlmUser.findUnique({
+      where: { dlmId: params.dlmId }, select: { dlmId: true, discordUserId: true },
+    });
+    if (!before) throw new ChannelBindingError('dlm_user_not_found');
+    if (before.discordUserId) await lockDiscordIdentitiesTx(tx, [before.discordUserId]);
+    await lockDlmWalletsTx(tx, [before]);
     const dlmUser = await tx.dlmUser.findUnique({
       where: { dlmId: params.dlmId },
       include: dlmUserWithMemberAndBindings,
@@ -714,38 +682,23 @@ export async function unbindDlmUserChannel(params: {
       };
     }
 
-    const memberWalletSnapshot = {
-      totalBalance: dlmUser.member?.totalBalance ?? dlmUser.totalBalance,
-      income: dlmUser.member?.income ?? dlmUser.income,
-      recharge: dlmUser.member?.recharge ?? dlmUser.recharge,
-      totalSpent: dlmUser.member?.totalSpent ?? dlmUser.totalSpent,
-    };
-
-    await tx.accountBinding.deleteMany({
-      where: {
-        dlmId: dlmUser.dlmId,
-        provider: AccountProvider.DISCORD,
-      },
+    const discordUserId = dlmUser.discordUserId;
+    if (params.provider !== AccountProvider.DISCORD || !discordUserId ||
+        dlmUser.member?.discordUserId !== discordUserId || dlmUser.member.dlmId !== dlmUser.dlmId ||
+        bindingsForProvider.length !== 1 || bindingsForProvider[0].providerUserId !== discordUserId) {
+      throw new ChannelBindingError('channel_not_bound');
+    }
+    if (await tx.pEIWAN.findUnique({ where: { discordUserId }, select: { PEIWANID: true } }) ||
+        await tx.order.findFirst({ where: { workerId: discordUserId, status: { in: ['PENDING', 'RUNNING'] } }, select: { id: true } })) {
+      throw new ChannelBindingError('peiwan_requires_discord');
+    }
+    await lockManualQuotaOwnersTx(tx, [discordUserId]);
+    await moveDiscordMemberTx(tx, {
+      dlmId: dlmUser.dlmId, discordUserId, nextDiscordId: null,
+      actorDlmId: dlmUser.dlmId, actorDiscordId: discordUserId,
     });
-
-    await tx.dlmUser.update({
-      where: { dlmId: dlmUser.dlmId },
-      data: {
-        discordUserId: null,
-        discordDisplayName: null,
-        discordAvatarUrl: null,
-        totalBalance: memberWalletSnapshot.totalBalance,
-        income: memberWalletSnapshot.income,
-        recharge: memberWalletSnapshot.recharge,
-        totalSpent: memberWalletSnapshot.totalSpent,
-      },
-    });
-
-    return {
-      provider: params.provider,
-      loggedOut: false,
-    };
-  });
+    return { provider: params.provider, loggedOut: false };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 60000 });
 }
 
 export const isDiscordBindingError = (error: unknown): error is ChannelBindingError =>

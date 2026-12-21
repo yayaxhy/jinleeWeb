@@ -111,13 +111,13 @@ export async function GET(request: Request) {
     .filter((id) => Number.isInteger(id));
   const deletedSet = new Set(deletedPeiwanIds);
 
-  const where: Prisma.PEIWANWhereInput = {};
+  const where: Prisma.PEIWANWhereInput = { member: { dlmUser: { discordUserId: { not: null } } } };
 
   if (BLOCKED_DISCORD_IDS.length > 0) {
     where.discordUserId = { notIn: BLOCKED_DISCORD_IDS };
   }
   if (peiwanId !== null && !Number.isNaN(peiwanId)) {
-    if (deletedSet.has(peiwanId)) {
+    if (deletedSet.has(peiwanId) || peiwanId < 0 || peiwanId > 2147483647) {
       return NextResponse.json({ data: [], total: 0, page, pageSize, seed });
     }
     where.PEIWANID = peiwanId;
@@ -147,7 +147,7 @@ export async function GET(request: Request) {
       { serverDisplayName: { contains: query, mode: 'insensitive' } },
       { member: { serverDisplayName: { contains: query, mode: 'insensitive' } } },
     ];
-    if (numericId !== null && Number.isSafeInteger(numericId)) {
+    if (numericId !== null && Number.isSafeInteger(numericId) && numericId <= 2147483647) {
       searchConditions.unshift({ PEIWANID: numericId });
     }
 
@@ -249,7 +249,7 @@ export async function GET(request: Request) {
     const gameCodes = sortedProfiles.map((profile) => profile.gameCode);
     const gameLabels = gameCodes.map((gameCode) => getPeiwanGameLabel(gameCode));
     const displayName =
-      row.serverDisplayName ?? row.member?.serverDisplayName ?? row.discordUserId;
+      row.member?.serverDisplayName ?? row.serverDisplayName ?? row.discordUserId;
     const type = PEIWAN_TYPE_OPTIONS.find((option) => option === row.type) ?? PEIWAN_TYPE_OPTIONS[0];
     const selectedAvailability = row.member?.dlmUser?.miniAvailabilitySetAt
       ? row.member.dlmUser.miniAvailability

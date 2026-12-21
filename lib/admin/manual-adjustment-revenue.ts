@@ -36,11 +36,15 @@ export function summarizeManualAdjustmentRevenue(sources: ManualAdjustmentSource
         usedWallets.add(dlmId); usedReceipts.add(receiptId);
         const income = decimal(wallet.incomeDelta); const recharge = decimal(wallet.rechargeDelta);
         const before = asRecord(wallet.before); const after = asRecord(wallet.after);
-        if (!before || !after || !decimal(before.income).add(decimal(before.recharge)).eq(decimal(before.totalBalance)) ||
-            !decimal(after.income).add(decimal(after.recharge)).eq(decimal(after.totalBalance)) || !decimal(after.income).sub(decimal(before.income)).eq(income) ||
+        const bonus = decimal(wallet.bonusBalanceDelta ?? '0');
+        const beforeBonus = decimal(before?.bonusBalance ?? '0');
+        const afterBonus = decimal(after?.bonusBalance ?? '0');
+        if (!before || !after || !decimal(before.income).add(beforeBonus).add(decimal(before.recharge)).eq(decimal(before.totalBalance)) ||
+            !decimal(after.income).add(afterBonus).add(decimal(after.recharge)).eq(decimal(after.totalBalance)) ||
+            !decimal(after.income).sub(decimal(before.income)).eq(income) || !afterBonus.sub(beforeBonus).eq(bonus) ||
             !decimal(after.recharge).sub(decimal(before.recharge)).eq(recharge) ||
-            !decimal(after.totalBalance).sub(decimal(before.totalBalance)).eq(income.add(recharge))) throw new Error('人工钱包前后余额与实际变动不符');
-        actual = actual.add(income).add(recharge);
+            !decimal(after.totalBalance).sub(decimal(before.totalBalance)).eq(income.add(bonus).add(recharge))) throw new Error('人工钱包前后余额与实际变动不符');
+        actual = actual.add(income).add(bonus).add(recharge);
       }
     } catch (error) {
       issue(error instanceof Error ? error.message : '人工调整事实待核实'); continue;

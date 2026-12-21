@@ -132,7 +132,7 @@ export function adminMenu(id: string, settlement: boolean): MenuGroup[] {
       href: '/admin/gifts',
       description: '新增礼物、分类、上下架与图片更新',
     },
-    canManagePointShop(id) && { label: '积分商城管理', href: '/admin/point-shop' },
+    canManagePointShop(id) && { label: '积分运营', href: '/admin/loyalty' },
     canViewTraffic(id) && {
       label: '网站浏览量',
       href: '/admin/traffic',

@@ -5,7 +5,11 @@ import type { PointShopAdminData, PointShopAdminItem } from '@/lib/point-shop-ad
 import { COPY_IMAGE_MAX_BYTES, copyImageFailureMessage } from '@/lib/editable-copy-image-policy';
 import { PointShopProductImage } from '@/components/profile/PointShopProductImage';
 
+import { messages as loyalty, newRequestId, type Result } from '@/lib/loyalty-console';
+import { request } from './loyalty/common';
+
 const endpoint = '/api/admin/point-shop';
+const pendingKey = 'dlm.loyalty.pending.product';
 const button = 'rounded-xl border border-white/20 px-4 py-2 text-sm hover:bg-white/10 disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400';
 const input = 'w-full rounded-xl border border-white/20 bg-[#15141c] px-3 py-2 text-white disabled:opacity-50 focus:outline-2 focus:outline-violet-400';
 const displayDiscount = (rate: string) => String(Number((Number(rate) * 10).toFixed(3)));
@@ -39,7 +43,7 @@ function hasUnsavedChanges(editor: Editor | null) {
 class PointShopRequestError extends Error {}
 const requestErrorText = (error: unknown) => error instanceof PointShopRequestError ? error.message : '操作失败，请重试';
 
-export function PointShopAdminManager() {
+export function PointShopAdminManager({onSaved}:{onSaved?:()=>void}={}) {
   const baseId = useId();
   const [data, setData] = useState<PointShopAdminData | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -62,6 +66,40 @@ export function PointShopAdminManager() {
   const [editorMessage, setEditorMessage] = useState<{ text: string; error: boolean } | null>(null);
   const editorOpen = editor !== null;
   const dirty = hasUnsavedChanges(editor);
+  const [pending,setPending] = useState('');
+  useEffect(() => {
+    try { setPending(sessionStorage.getItem(pendingKey) ?? ''); } catch {}
+  }, []);
+  function remember(id: string) {
+    setPending(id);
+    try {
+      if (id) sessionStorage.setItem(pendingKey, id);
+      else sessionStorage.removeItem(pendingKey);
+    } catch {}
+  }
+  async function checkSaved() {
+    if (!pending || writeInFlight.current) return;
+    writeInFlight.current = true;
+    setBusy(true);
+    try {
+      const result = await request<Result>({query:'result',id:pending});
+      if (result.id !== pending || result.message === loyalty.unknown) return;
+      remember('');
+      if (result.ok) {
+        editorDialog.current?.close();
+        setEditor(null);
+        setMessage({text:result.message,error:false});
+        onSaved?.();
+        await load().catch(() => { setNeedsRefresh(true); });
+      } else if (editor) setEditorMessage({text:result.message,error:true});
+      else setMessage({text:result.message,error:true});
+    } catch {
+      // Only a definitive receipt can release the submit lock.
+    } finally {
+      writeInFlight.current = false;
+      setBusy(false);
+    }
+  }
 
   async function load(signal?: AbortSignal) {
     const response = await fetch(endpoint, { cache: 'no-store', signal });
@@ -93,7 +131,8 @@ export function PointShopAdminManager() {
   }, [editorOpen]);
   useEffect(() => {
     if (editorMessage) editorNotice.current?.focus();
-  }, [editorMessage]);
+    if (pending && !busy) editorBody.current?.scrollTo({top:0});
+  }, [editorMessage,pending,busy]);
   useEffect(() => {
     if (!dirty && !uploading) return;
     const confirmLeaving = (event: BeforeUnloadEvent) => {
@@ -175,16 +214,21 @@ export function PointShopAdminManager() {
     }
   }
   async function write(payload: Record<string, unknown>, create: boolean, success: string, fromEditor = false) {
-    if (writeInFlight.current || uploadInFlight.current || refreshInFlight.current || (fromEditor && editorConflict)) return;
+    if (pending || writeInFlight.current || uploadInFlight.current || refreshInFlight.current || (fromEditor && editorConflict)) return;
     writeInFlight.current = true;
     setBusy(true);
     if (fromEditor) setEditorMessage(null);
     else setMessage(null);
+    const requestId = newRequestId();
+    remember(requestId);
     try {
       const response = await fetch(endpoint, {
-        method: create ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        method: create ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({...payload,requestId}), signal: AbortSignal.timeout(25000),
       });
-      const result = await response.json().catch(() => ({}));
+      const result = await response.json();
+      if (result?.error === loyalty.unknown || (response.ok ? (!result?.ok || result.id !== requestId) : !result?.error)) return;
+      remember('');
       if (!response.ok) {
         if (response.status === 409) {
           if (fromEditor) setEditorConflict(true);
@@ -196,7 +240,8 @@ export function PointShopAdminManager() {
         editorDialog.current?.close();
         setEditor(null);
       }
-      setMessage({ text: success, error: false });
+      setMessage({ text: result.duplicate ? loyalty.repeat : success, error: false });
+      onSaved?.();
       // The mutation has completed. A later list refresh must not turn it into
       // a failed save or encourage the administrator to submit a duplicate.
       await load().catch(() => {
@@ -204,6 +249,7 @@ export function PointShopAdminManager() {
         setMessage({ text: '已保存，列表刷新失败，请刷新列表查看。', error: false });
       });
     } catch (error) {
+      if (!(error instanceof PointShopRequestError)) return;
       const notice = { error: true, text: requestErrorText(error) };
       if (fromEditor) setEditorMessage(notice);
       else setMessage(notice);
@@ -240,13 +286,17 @@ export function PointShopAdminManager() {
       value={editor?.[key] ?? ''} onChange={(event) => change(key, event.target.value)} />, help);
   const legacy = !!editor?.original && !editor.original.voucherRule;
   const imageOnly = editor?.original?.canEditVoucher === false;
-  const working = busy || uploading || refreshing;
+  const working = busy || uploading || refreshing || !!pending;
+  const uncertain = pending && !busy && <div role="status" className="flex flex-wrap items-center gap-3">
+    {loyalty.unknown}<button type="button" className={button} onClick={checkSaved}>查询结果</button>
+  </div>;
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const visibleItems = data?.items.filter((item) => item.name.toLocaleLowerCase().includes(normalizedQuery) &&
     (filter === 'all' || item.isActive === (filter === 'active'))) ?? [];
   const filtered = !!query || filter !== 'all';
 
   return <div className="space-y-6" aria-busy={working || initialLoading}>
+    {!editor && uncertain}
     {message && <p role={message.error ? 'alert' : 'status'} className={`rounded-xl border px-4 py-3 text-sm ${message.error ? 'border-red-400/30 text-red-200' : 'border-emerald-400/30 text-emerald-200'}`}>{message.text}</p>}
     <div className="space-y-4 rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-5">
       <div className="flex flex-wrap gap-3">
@@ -273,6 +323,7 @@ export function PointShopAdminManager() {
         {editor.original && <p className="mt-1 break-words text-sm text-white/60">{editor.name}</p>}
       </div>
       <div ref={editorBody} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5 sm:p-7">
+      {uncertain}
       {editorMessage && <p ref={editorNotice} tabIndex={-1} role={editorMessage.error ? 'alert' : 'status'} className="rounded-xl border border-red-400/30 bg-red-400/5 px-4 py-3 text-sm text-red-200 outline-none">{editorMessage.text}</p>}
       {editorConflict && <button type="button" className={button} disabled={working} onClick={() => void reloadEditor()}>重新载入商品</button>}
       <fieldset disabled={working} className="min-w-0 space-y-7">

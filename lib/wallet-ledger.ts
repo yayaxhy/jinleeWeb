@@ -5,6 +5,7 @@ export type LedgerMoney = Prisma.Decimal | string | number;
 export type LedgerWalletSnapshot = {
   totalBalance: LedgerMoney;
   income?: LedgerMoney;
+  bonusBalance?: LedgerMoney;
   recharge?: LedgerMoney;
   totalSpent?: LedgerMoney;
   loyaltyPoints?: LedgerMoney;
@@ -65,8 +66,9 @@ export function validateWalletTransaction(receipt: LedgerReceipt, metadata: Wall
     return before === undefined || after === undefined ? null : money(money(after).sub(money(before)));
   };
   const incomeDelta = componentDelta('income');
+  const bonusBalanceDelta = componentDelta('bonusBalance');
   const rechargeDelta = componentDelta('recharge');
-  if (incomeDelta !== null && rechargeDelta !== null && !incomeDelta.add(rechargeDelta).eq(walletDelta)) {
+  if (incomeDelta !== null && rechargeDelta !== null && !incomeDelta.add(bonusBalanceDelta ?? 0).add(rechargeDelta).eq(walletDelta)) {
     throw new Error('wallet_ledger_components_mismatch');
   }
   componentDelta('totalSpent');

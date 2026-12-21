@@ -38,7 +38,7 @@ const formatEntry = (
   },
 ) => ({
   discordUserId: row.blockedId,
-  displayName: row.blocked.peiwan?.serverDisplayName ?? row.blocked.serverDisplayName ?? row.blocked.discordUserId,
+  displayName: row.blocked.serverDisplayName ?? row.blocked.peiwan?.serverDisplayName ?? row.blocked.discordUserId,
   statusLabel: row.blocked.status === 'PEIWAN' ? '陪玩' : '老板',
   peiwanId: row.blocked.peiwan?.PEIWANID ?? null,
   createdAtLabel: row.createdAt.toISOString().slice(0, 10),
@@ -51,7 +51,7 @@ async function getSessionMemberId() {
   }
 
   const member = await prisma.member.findUnique({
-    where: { discordUserId: session.discordId },
+    where: { discordUserId: session.discordId, dlmId: session.dlmId ?? undefined },
     select: { discordUserId: true },
   });
   if (!member) {
@@ -68,7 +68,7 @@ export async function GET() {
   }
 
   const rows = await prisma.blacklist.findMany({
-    where: { blockerId: sessionMember.blockerId },
+    where: { blockerId: sessionMember.blockerId, blocked: { dlmUser: { discordUserId: { not: null } } } },
     orderBy: { createdAt: 'desc' },
     select: blacklistEntrySelect,
   });
@@ -94,7 +94,7 @@ export async function POST(request: Request) {
   }
 
   const target = await prisma.member.findUnique({
-    where: { discordUserId: blockedId },
+    where: { discordUserId: blockedId, dlmUser: { discordUserId: blockedId } },
     select: { discordUserId: true },
   });
   if (!target) {

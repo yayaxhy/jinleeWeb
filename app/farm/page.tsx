@@ -19,11 +19,11 @@ export const revalidate = 0;
 export default async function FarmPage() {
   const baseSession = await getServerSession().catch(() => null);
   const session = await resolveFarmSession(baseSession, (await headers()).get('host'));
-  if (!session?.discordId) {
+  if (!session?.discordId || !session.dlmId) {
     redirect('/accounts/discord/login?callbackUrl=%2Ffarm');
   }
 
-  const dashboard = await getFarmDashboard(session.discordId);
+  const dashboard = await getFarmDashboard(session.discordId, session.discordId, session.dlmId);
 
   return <FarmClient initialDashboard={dashboard} />;
 }

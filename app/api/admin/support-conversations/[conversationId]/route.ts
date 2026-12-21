@@ -9,7 +9,7 @@ import { getServerSession } from '@/lib/session';
 type Params = { conversationId: string };
 
 const nameOf = (user: { discordDisplayName: string | null; wechatDisplayName: string | null; member: { serverDisplayName: string | null } | null } | null) =>
-  user?.discordDisplayName || user?.member?.serverDisplayName || user?.wechatDisplayName || '未知用户';
+  user?.member?.serverDisplayName || user?.discordDisplayName || user?.wechatDisplayName || '未知用户';
 
 async function authorize() {
   const session = await getServerSession();

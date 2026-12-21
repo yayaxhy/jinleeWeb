@@ -6,6 +6,8 @@ import { recordWalletTransaction } from '@/lib/wallet-ledger-write';
 import type { WalletLedgerMetadata } from '@/lib/wallet-ledger';
 import { NEW_ENTITY_OPERATIONS_STARTED_AT, newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { tryApplyCustomOrderDiscount } from '@/lib/custom-voucher-order';
+import { orderDiscountFunding } from '@/lib/order-discount-funding';
+import { discountSpendPointsTx } from '@/lib/loyalty-spend';
 import { verifyFundedOrderPaymentTx } from '@/lib/funded-order-discount';
 import { COUPON_VOUCHER_META } from '@/lib/voucherCatalog';
 
@@ -577,12 +579,21 @@ export async function applyDiscountForOrder(params: {
     });
     const balanceBefore = new Prisma.Decimal(walletBefore.totalBalance);
 
-    const walletAfter = await applyDlmWalletDeltaTx(tx, {
-      dlmId,
-      discordUserId: discordUserId ?? null,
-      rechargeDelta: discountAmount,
-      totalBalanceDelta: discountAmount,
+    const funding = orderDiscountFunding(payment?.audit ?? null, discountAmount);
+    const { incomeDelta, bonusBalanceDelta, rechargeDelta, totalSpentReduction } = funding;
+    const identity = { dlmId, discordUserId: discordUserId ?? null };
+    // This rebate formerly credited the full amount to recharge. Keep its
+    // existing notification amount even when part is restored to income.
+    if (incomeDelta.gt(0)) await tx.$executeRaw`SELECT set_config('bot.transfer_credit', 'true', true)`;
+    let walletAfter = await applyDlmWalletDeltaTx(tx, {
+      ...identity, incomeDelta, bonusBalanceDelta, rechargeDelta,
+      totalBalanceDelta: discountAmount, totalSpentDelta: totalSpentReduction.negated(),
     });
+    if (incomeDelta.gt(0)) await tx.$executeRaw`SELECT set_config('bot.transfer_credit', '', true)`;
+    if (payment && funding.auditVersion === 2) {
+      await discountSpendPointsTx(tx, { dlmId, discordUserId: payment.memberKey }, `order:${orderId}`, totalSpentReduction);
+      walletAfter = await getDlmWalletSnapshotTx(tx, identity);
+    }
 
     const receipt = await recordIndividualTransaction(tx, {
       dlmId,
@@ -596,14 +607,16 @@ export async function applyDiscountForOrder(params: {
     }, { walletBefore, walletAfter });
 
     if (payment) {
-      const rechargeDelta = walletAfter.recharge.sub(walletBefore.recharge);
-      if (!voucherAudit || !rechargeDelta.eq(discountAmount) || !walletAfter.income.eq(walletBefore.income) ||
-          !walletAfter.totalSpent.eq(walletBefore.totalSpent) || !receipt.balanceAfter.sub(receipt.balanceBefore).eq(discountAmount) ||
+      if (!voucherAudit || !walletAfter.recharge.sub(walletBefore.recharge).eq(rechargeDelta) ||
+          !walletAfter.income.sub(walletBefore.income).eq(incomeDelta) ||
+          !walletAfter.bonusBalance.sub(walletBefore.bonusBalance).eq(bonusBalanceDelta) ||
+          !walletBefore.totalSpent.sub(walletAfter.totalSpent).eq(totalSpentReduction) || walletAfter.totalSpent.lt(0) ||
+          !receipt.balanceAfter.sub(receipt.balanceBefore).eq(discountAmount) ||
           discountAmount.gt(payment.gross)) throw new Error('order_discount_audit_mismatch');
       await tx.orderDiscountAudit.create({ data: {
-        ...voucherAudit, orderId, auditVersion: 1, consumedAt: now, rebateTransactionId: receipt.transactionId,
+        ...voucherAudit, orderId, ...funding, consumedAt: now, rebateTransactionId: receipt.transactionId,
         ownerDlmId: payment.owner.dlmId, ownerDiscordId: payment.owner.discordUserId,
-        workerDlmId: payment.worker.dlmId, workerDiscordId: payment.worker.discordUserId, amount: discountAmount, rechargeDelta,
+        workerDlmId: payment.worker.dlmId, workerDiscordId: payment.worker.discordUserId, amount: discountAmount,
       } });
     }
 
