@@ -539,7 +539,12 @@ function Review({ config, rule, action, writer, close }: ReviewProps) {
             <button type="button" onClick={close} disabled={writer.busy}>
               取消
             </button>
-            <button type="button" className="lo-primary" disabled={writer.blocked} onClick={execute}>
+            <button
+              type="button"
+              className={action === 'DELETE' ? 'lo-delete' : action === 'STOP' ? 'lo-stop' : 'lo-primary'}
+              disabled={writer.blocked}
+              onClick={execute}
+            >
               {button}
             </button>
           </div>
@@ -734,29 +739,31 @@ export function RuleBoard(props: Props) {
               )}
               {kind === 'RATE' && <strong>{s.percent}%</strong>}
               <div className="lo-row lo-actions">
-                <button onClick={() => select('VIEW', r)}>查看版本</button>
-                {draft && <button onClick={() => select('EDIT', r)}>继续编辑</button>}
-                {(draft || status === '待生效') && (
-                  <button className="lo-primary" onClick={() => select('NOW', r)}>立刻生效</button>
-                )}
-                {draft && r.startsOn > config.day && (
-                  <button className="lo-primary" onClick={() => select('PUBLISH', r)}>
-                    预约发布
-                  </button>
-                )}
-                {status === '已取消' && <button onClick={() => select('HIDE', r)}>从列表移除</button>}
-                {status === '待生效' && <button onClick={() => select('CANCEL', r)}>取消安排</button>}
-                {current && (events || shop) && <button onClick={() => select('EDIT', r)}>编辑规则</button>}
+                <div className="lo-row">
+                  <button onClick={() => select('VIEW', r)}>查看版本</button>
+                  {draft && <button onClick={() => select('EDIT', r)}>继续编辑</button>}
+                  {(draft || status === '待生效') && (
+                    <button className="lo-primary" onClick={() => select('NOW', r)}>立刻生效</button>
+                  )}
+                  {draft && r.startsOn > config.day && (
+                    <button className="lo-primary" onClick={() => select('PUBLISH', r)}>
+                      预约发布
+                    </button>
+                  )}
+                  {status === '已取消' && <button onClick={() => select('HIDE', r)}>从列表移除</button>}
+                  {status === '待生效' && <button onClick={() => select('CANCEL', r)}>取消安排</button>}
+                  {current && (events || shop) && <button onClick={() => select('EDIT', r)}>编辑规则</button>}
+                  {needsName(r.kind) && (
+                    <button disabled={writer.blocked} onClick={() => select('COPY', r)}>
+                      复制为草稿
+                    </button>
+                  )}
+                  {!draft && !current && <button onClick={() => select('RESTORE', r)}>恢复为草稿</button>}
+                </div>
                 {current && needsName(r.kind) && !r.stopBefore && (!r.lastDay || r.lastDay > config.day) && (
-                  <button onClick={() => select('STOP', r)}>提前结束</button>
+                  <button className="lo-stop" onClick={() => select('STOP', r)}>提前结束</button>
                 )}
-                {needsName(r.kind) && (
-                  <button disabled={writer.blocked} onClick={() => select('COPY', r)}>
-                    复制为草稿
-                  </button>
-                )}
-                {!draft && !current && <button onClick={() => select('RESTORE', r)}>恢复为草稿</button>}
-                {draft && <button onClick={() => select('DELETE', r)}>删除草稿</button>}
+                {draft && <button className="lo-delete" onClick={() => select('DELETE', r)}>删除草稿</button>}
               </div>
             </article>
           );

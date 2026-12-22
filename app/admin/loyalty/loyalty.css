@@ -205,10 +205,26 @@
   font-size: 0.9rem;
   gap: 11px;
 }
+.loyalty-ui .lo-version .lo-actions {
+  column-gap: 32px;
+}
 .loyalty-ui .lo-actions button:not(.lo-legacy *) {
   min-height: 34px;
   font-size: 0.828rem;
   padding: 6px 11px;
+}
+.loyalty-ui button.lo-delete {
+  --lo-action: var(--error);
+  --lo-paper: var(--error-bg);
+}
+.loyalty-ui button.lo-stop {
+  --lo-action: var(--warning);
+  --lo-paper: var(--warning-bg);
+}
+.loyalty-ui button:is(.lo-delete, .lo-stop) {
+  margin-inline-start: auto;
+  --field: color-mix(in srgb, var(--lo-action) 45%, var(--lo-paper));
+  --lo-tint: color-mix(in srgb, var(--lo-action) 12%, var(--lo-paper));
 }
 .loyalty-ui .lo-feature {
   display: grid;
