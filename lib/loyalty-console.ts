@@ -11,8 +11,9 @@ export const tabs = [
   '用户积分管理',
   '经营分析',
   '操作记录',
+  '积分抵扣',
 ] as const;
-export const kinds = ['BASE', 'WEEKLY', 'DATED', 'GIFT', 'PROMO', 'LIMIT', 'RATE'] as const;
+export const kinds = ['BASE', 'WEEKLY', 'DATED', 'GIFT', 'PROMO', 'LIMIT', 'RATE', 'REDEEM', 'SUPER'] as const;
 export type RuleKind = (typeof kinds)[number];
 export const modules: Record<RuleKind, number> = {
   BASE: 0,
@@ -22,6 +23,8 @@ export const modules: Record<RuleKind, number> = {
   PROMO: 3,
   LIMIT: 3,
   RATE: 4,
+  REDEEM: 8,
+  SUPER: 8,
 };
 export const statuses = ['草稿', '待生效', '生效中', '已结束', '已取消'] as const;
 export const actionLabels = {
@@ -48,6 +51,8 @@ export const sources: Record<string, string> = {
   DISCOUNT: '用券调整',
   REVERSAL: '撤销',
   SHOP: '商城兑换',
+  REDEMPTION: '积分抵扣',
+  REDEMPTION_ADJUSTMENT: '积分调整',
   VOICE: '语音奖励',
   CHAT: '聊天奖励',
   VIP: 'VIP 升级',
@@ -72,7 +77,17 @@ export const rewardLabels = {
   farm: '农场金币兑换积分',
 } satisfies Record<keyof RewardSwitches, string>;
 export const rewardKeys = Object.keys(rewardLabels) as (keyof RewardSwitches)[];
+export const redemptionScopes = { ALL: '所有点单及打赏', ORDER: '点单', GIFT: '打赏' } as const;
 export type Settings = {
+  enabled?: boolean;
+  rate?: number;
+  minimum?: number;
+  hours?: number;
+  monthly?: boolean;
+  scope?: keyof typeof redemptionScopes;
+  tiers?: [number, string][];
+  startTime?: string;
+  endTime?: string;
   base?: number;
   rewards?: RewardSwitches;
   vip?: number[];
@@ -98,6 +113,8 @@ export type Rule = {
   settings: Settings;
   startsOn: string;
   effectiveAt?: string | null;
+  validFrom?: string | null;
+  validUntilIso?: string | null;
   supersededAt?: string | null;
   endsOn: string | null;
   lastDay: string | null;
@@ -141,6 +158,8 @@ export const messages = {
   future: '今天的安排请选立刻生效，预约发布请选以后的日期。',
   expiredEnd: '结束日期已过，请修改后再发布。',
   dateOrder: '结束日期不能早于开始日期。',
+  redemptionTime: '请检查活动的开始时间和结束时间。',
+  redemptionTiers: '请按从小到大的顺序填写所需积分和抵扣金额，不能重复。',
   reason: '操作原因请填写 1 到 200 个字。',
   stale: '账户信息已变化，本次未执行。请重新核对后再提交。',
   missing: '没有找到这个账户，请检查 DLM ID 或 Discord ID。',
@@ -200,6 +219,12 @@ export function berlinTime(instant: string | Date) {
 export function ruleStatus(r: Rule, day: string) {
   if (r.status === 'DRAFT') return statuses[0];
   if (r.status === 'CANCELLED') return statuses[4];
+  if (r.kind === 'SUPER' && r.validFrom) {
+    const now = Date.now();
+    if (now < Date.parse(r.validFrom)) return statuses[1];
+    if (r.validUntilIso && now >= Date.parse(r.validUntilIso)) return statuses[3];
+    return statuses[2];
+  }
   return day < r.startsOn ? statuses[1] : r.lastDay && day > r.lastDay ? statuses[3] : statuses[2];
 }
 // Only compare versions from the same series. Unrelated edits must not block a release.
@@ -214,5 +239,5 @@ export function compact(value: number | string) {
   const n = Number(value);
   return Number.isFinite(n) ? String(Number(n.toFixed(4))) : '—';
 }
-export const ruleNames = { BASE: '积分基础设置', GIFT: '打赏积分', RATE: '个人返利比例', LIMIT: '每人限购' };
+export const ruleNames = { BASE: '积分基础设置', GIFT: '打赏积分', RATE: '个人返利比例', LIMIT: '每人限购', REDEEM: '日常积分抵扣' };
 export const newRequestId = () => crypto.randomUUID();

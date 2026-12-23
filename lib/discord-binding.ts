@@ -473,6 +473,15 @@ export async function mergeWechatProgramDlmUserIntoDlmUser(params: {
         where: { creatorDlmId: incomingDlmUser.dlmId },
         data: { creatorDlmId: canonicalDlmUser.dlmId },
       }),
+      tx.pointLot.updateMany({
+        where: { dlmId: incomingDlmUser.dlmId }, data: { dlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.referralHold.updateMany({
+        where: { inviterDlmId: incomingDlmUser.dlmId }, data: { inviterDlmId: canonicalDlmUser.dlmId },
+      }),
+      tx.referralHold.updateMany({
+        where: { inviteeDlmId: incomingDlmUser.dlmId }, data: { inviteeDlmId: canonicalDlmUser.dlmId },
+      }),
       tx.loyaltySpend.updateMany({
         where: { dlmId: incomingDlmUser.dlmId },
         data: { dlmId: canonicalDlmUser.dlmId },

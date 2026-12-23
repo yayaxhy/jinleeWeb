@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import type { analysis, auditPage } from '@/lib/loyalty-reports';
+import type { analysis, auditPage, redemptionReport } from '@/lib/loyalty-reports';
 import {
   actionLabels,
   berlinTime,
@@ -234,6 +234,8 @@ function Figures({ data: d, month }: { data: Summary; month: boolean }) {
             ['其中活动额外分', p.extra],
             ['撤销和用券调整', p.adjustments],
             ['商城兑换耗分', p.spent],
+            ['积分抵扣', p.redeemed],
+            ['积分调整', p.repriced],
             ['人工净调整', p.manual],
             ['其他变动', p.other],
             ['期末积分', p.closing],
@@ -417,5 +419,59 @@ export function Analytics({ config }: { config: Configuration }) {
       </section>
       {data && <Figures data={data} month={preset === 2} />}
     </>
+  );
+}
+
+export function RedemptionReport({ config }: { config: Configuration }) {
+  const { read, data, loading, error } = useRead<Awaited<ReturnType<typeof redemptionReport>>>();
+  const [dates, setDates] = useState({ from: config.day.slice(0, 8) + '01', to: config.day });
+  const [applied, setApplied] = useState(dates);
+  useEffect(() => {
+    void read({ query: 'redemptions', ...applied });
+  }, [applied, read]);
+  const t = data?.totals;
+  return (
+    <section className="lo-panel lo-stack">
+      <h3>经营分析</h3>
+      <form className="lo-row" onSubmit={e => { e.preventDefault(); setApplied({ ...dates }); }}>
+        <DateRange {...dates} set={(from, to) => setDates({ from, to })} />
+        <button className="lo-primary" disabled={loading}>查询</button>
+      </form>
+      <Feedback state={{ error, loading }} />
+      {data && t && (
+        <>
+          <Stats items={[
+            ['抵扣人数', t.people], ['抵扣笔数', t.receipts], ['消耗积分', t.points],
+            ['奖励积分调整', t.adjustment], ['抵扣总金额', '¥' + t.amount],
+            ['公会实际倒贴', '¥' + t.loss], ['节省推荐返利', '¥' + t.saved],
+          ]} />
+          <h3>抵扣记录</h3>
+          {data.rows.length ? (
+            <div className="lo-table">
+              <table>
+                <thead><tr>
+                  <th>老板</th><th>交易类型</th><th>原始金额</th><th>抵扣金额</th>
+                  <th>实际支付</th><th>使用积分</th><th>抵扣时间</th>
+                </tr></thead>
+                <tbody>
+                  {data.rows.map(r => (
+                    <tr key={r.source}>
+                      <th>{r.owner}{r.owner !== r.dlmId && ' · ' + r.dlmId}</th>
+                      <td>
+                        {r.source.startsWith('gift:') ? '打赏' : '点单' + (r.number ? ' #' + r.number : '')}
+                        {r.reversed && <> · <Flag>撤销</Flag></>}
+                      </td>
+                      <td>¥{r.gross}</td><td>¥{r.amount}</td><td>¥{r.paid}</td><td>{r.points}</td>
+                      <td>{berlinTime(r.time)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <p>所选时段暂无记录。</p>}
+          <Pager page={data.page} more={data.more} go={page => void read({ query: 'redemptions', ...applied, page })} />
+        </>
+      )}
+    </section>
   );
 }

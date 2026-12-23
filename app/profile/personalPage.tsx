@@ -14,6 +14,8 @@ import { VipAnnouncementPreferenceToggle } from '@/components/profile/VipAnnounc
 import { VipRoleSyncPreferenceToggle } from '@/components/profile/VipRoleSyncPreferenceToggle';
 import { VoicePreviewManager } from '@/components/profile/VoicePreviewManager';
 import { DlmReadonlyProfile } from '@/components/profile/DlmReadonlyProfile';
+import { WalletSourceRow } from '@/components/profile/WalletSource';
+import { walletSourceDetails } from '@/lib/wallet-history';
 import { getCurrentDlmUser } from '@/lib/current-dlm-user';
 import { getDlmPortalSession } from '@/lib/dlm-portal-session';
 import { isDiscordSnowflake } from '@/lib/discord-id';
@@ -245,7 +247,7 @@ export default async function Profile(props: ProfilePageProps) {
   });
   const transactionsPromise = prisma.individualTransaction.findMany({
     where: { dlmId, timeCreatedAt: newEntityOnlyTime() },
-    orderBy: { timeCreatedAt: 'desc' },
+    orderBy: [{ timeCreatedAt: 'desc' }, { transactionId: 'desc' }],
     skip,
     take: TRANSACTIONS_PER_PAGE,
   });
@@ -332,6 +334,8 @@ export default async function Profile(props: ProfilePageProps) {
       })
     : Promise.resolve([]);
   type TransactionRecord = Awaited<typeof transactionsPromise>[number];
+  const detailsPromise = transactionsPromise.then(rows => isPeiwanMember || isLaobanMember
+    ? walletSourceDetails(prisma, dlmId, rows) : null);
 
   const [
     coupons,
@@ -345,6 +349,7 @@ export default async function Profile(props: ProfilePageProps) {
     authoredPeiwanReviews,
     blacklistEntries,
     quotaRows,
+    transactionDetails,
   ] = await Promise.all([
     couponsPromise,
     totalTransactionsPromise,
@@ -357,6 +362,7 @@ export default async function Profile(props: ProfilePageProps) {
     authoredPeiwanReviewsPromise,
     blacklistEntriesPromise,
     quotaRowsPromise,
+    detailsPromise,
   ]);
   const counterpartyDiscordIds = Array.from(
     new Set(
@@ -573,8 +579,8 @@ export default async function Profile(props: ProfilePageProps) {
         <p className="text-sm text-gray-500"><SiteText copyKey="site.app.profile.personalpage.c6cf7722be48" /></p>
       </div>
       {transactions.length > 0 ? (
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
+        <div className="overflow-x-auto max-sm:-mx-4">
+          <table className="min-w-full text-sm max-sm:text-xs max-sm:[&_th]:tracking-normal max-sm:[_:is(th,td)]:pr-2 [&_th]:whitespace-nowrap">
             <thead>
               <tr className="text-left text-gray-400 uppercase tracking-[0.4em] border-b border-black/5">
                 <th className="py-3 pr-4"><SiteText copyKey="site.app.profile.personalpage.89b4aa6364ce" /></th>
@@ -591,16 +597,15 @@ export default async function Profile(props: ProfilePageProps) {
                 const ledgerDigits = resolvedChange !== null && resolvedChange !== 0 && Math.abs(resolvedChange) < 0.01 ? 4 : 2;
                 const changeMeta = getAmountChangeMeta(resolvedChange, ledgerDigits);
                 return (
-                  <tr key={tx.transactionId} className="border-b border-black/5 last:border-0">
-                    <td className="py-4 pr-4 font-mono">{formatDate(tx.timeCreatedAt)}</td>
-                    <td className="py-4 pr-4">{formatTransactionType(tx.typeOfTransaction)}</td>
+                  <WalletSourceRow key={tx.transactionId} date={formatDate(tx.timeCreatedAt)}
+                    label={formatTransactionType(tx.typeOfTransaction)} detail={transactionDetails?.get(tx.transactionId)}>
                     <td className="py-4 pr-4 font-mono">{formatAmountDown(tx.balanceBefore, ledgerDigits)}</td>
                     <td className={`py-4 pr-4 font-mono ${changeMeta.className}`}>{changeMeta.label}</td>
                     <td className="py-4 pr-4 font-mono">{formatAmountDown(tx.balanceAfter, ledgerDigits)}</td>
                     <td className="py-4 pr-4 text-gray-500">
                       {counterpartyDisplayNames.get(tx.thirdPartydiscordId.trim()) ?? tx.thirdPartydiscordId ?? '—'}
                     </td>
-                  </tr>
+                  </WalletSourceRow>
                 );
               })}
             </tbody>

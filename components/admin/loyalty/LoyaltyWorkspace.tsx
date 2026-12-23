@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AdjustmentsHorizontalIcon,
   ArrowPathIcon,
+  BanknotesIcon,
   CalendarDaysIcon,
   ChartBarIcon,
   ClockIcon,
@@ -16,7 +17,7 @@ import { dateText, messages as m, tabs, type Configuration, type OwnerInfo } fro
 import type { giftList } from '@/lib/loyalty-reports';
 import { PointShopAdminManager } from '@/components/admin/PointShopAdminManager';
 import { Accounts } from './Accounts';
-import { Analytics, Operations } from './Reports';
+import { Analytics, Operations, RedemptionReport } from './Reports';
 import { RuleBoard } from './Rules';
 import { PointTrial, ShopPreview, VoucherTrial, Balance } from './Trials';
 import { Feedback, Flag, OwnerSearch, Receipt, request, useRead, useWrite, type Writer } from './common';
@@ -30,8 +31,9 @@ const icons = [
   UserCircleIcon,
   ChartBarIcon,
   ClockIcon,
+  BanknotesIcon,
 ];
-const links = ['base', 'events', 'gifts', 'shop', 'rebates', 'accounts', 'analytics', 'history'];
+const links = ['base', 'events', 'gifts', 'shop', 'rebates', 'accounts', 'analytics', 'history', 'redemption'];
 const index = (tab?: string) => Math.max(0, links.indexOf(tab ?? ''));
 
 function Gifts() {
@@ -258,6 +260,13 @@ export function LoyaltyWorkspace({ tab }: { tab?: string }) {
           {active === 5 && <Accounts version={version} writer={writer} />}
           {active === 6 && <Analytics key={version} config={shared.config} />}
           {active === 7 && <Operations key={record + version} config={shared.config} record={record} />}
+          {active === 8 && (
+            <>
+              <RuleBoard {...shared} kind="REDEEM" />
+              <RuleBoard {...shared} kind="SUPER" />
+              <RedemptionReport key={version} config={shared.config} />
+            </>
+          )}
         </div>
       )}
     </div>

@@ -20,7 +20,7 @@ export type SpendOrigin = {
 export type CalendarRule = Pick<
   LoyaltyRule,
   'id' | 'name' | 'series' | 'kind' | 'settings' | 'startsOn' | 'endsOn' | 'stopBefore' | 'revision'
-> & { lastDay: string | null; validUntil?: Date | null };
+> & { lastDay: string | null; validFrom?: Date; validUntil?: Date | null };
 export const rewardSources = ['voice', 'chat', 'vip', 'lottery', 'scratch', 'blockStack', 'redEnvelope', 'farm'] as const;
 export type RewardSource = (typeof rewardSources)[number];
 export type RewardSwitches = Record<RewardSource, boolean>;
@@ -147,19 +147,22 @@ export type Spend = Pick<
   | 'awarded'
   | 'reversed'
   | 'policy'
->;
+> & { redeemedPaid?: Prisma.Decimal | null };
 
 export function spendEntitlement(row: Spend, total: Prisma.Decimal, dailyOnly = false) {
   const p = readPolicy(row.policy);
   const active = !dailyOnly && p.eventId !== null;
-  const base = row.reversed ? new D(0) : row.eligiblePaid.mul(p.base);
+  // Points redemption reprices only this bill. The original eligiblePaid
+  // still counts towards other receipts' daily threshold, even at 100%.
+  const redeemed = row.redeemedPaid != null;
+  const base = row.reversed ? new D(0) : (row.redeemedPaid ?? row.eligiblePaid).mul(p.base);
   let multiple = 1;
-  if (!row.coupon) {
+  if (!row.coupon && !redeemed) {
     if (row.sourceKey.startsWith('gift:'))
       multiple = row.weekendEligible ? (active ? p.special : p.regular) : p.ordinary;
     else if (active && row.weekendEligible && total.gte(p.gate)) multiple = p.order;
   }
-  const vip = base.mul(row.vipRate);
+  const vip = redeemed ? new D(0) : base.mul(row.vipRate);
   const awarded = base.mul(multiple).add(vip).toDecimalPlaces(4, D.ROUND_HALF_UP);
   return {
     sourceKey: row.sourceKey,
@@ -277,6 +280,7 @@ export async function discountSpendPointsTx(
   reduction: Prisma.Decimal,
 ) {
   const row = await tx.loyaltySpend.findUnique({ where: { sourceKey } });
+  if (row?.dlmId === owner.dlmId && row.redeemedPaid != null) throw new Error('points_already_redeemed');
   // Only split-wallet settlements reach this path. Missing facts must roll back the coupon.
   if (
     !row ||
@@ -292,14 +296,24 @@ export async function discountSpendPointsTx(
     where: { sourceKey },
     data: { coupon: true, eligiblePaid: row.eligiblePaid.minus(reduction) },
   });
-  const { delta } = await reconcileDayTx(tx, owner.dlmId, row.businessDay, row.sourceOwner);
-  if (delta.isZero()) return;
-  await tagPointsTx(tx, 'DISCOUNT', sourceKey);
-  await tx.dlmUser.update({
-    where: { dlmId: owner.dlmId },
-    data: { loyaltyPoints: { increment: delta } },
-    select: { dlmId: true },
-  });
+  const { delta, changes } = await reconcileDayTx(tx, owner.dlmId, row.businessDay, row.sourceOwner);
+  if (!changes.length) return;
+  if (delta.lt(0)) {
+    const wallet = await tx.dlmUser.findUniqueOrThrow({
+      where: { dlmId: owner.dlmId }, select: { loyaltyPoints: true },
+    });
+    if (wallet.loyaltyPoints.add(delta).lt(0)) throw new Error('coupon_points_spent');
+  }
+  // A lost daily threshold can remove awards from multiple orders. Retire
+  // the corresponding lots individually under the same wallet lock.
+  for (const entry of changes.sort((a, b) => b.change.cmp(a.change))) {
+    await tagPointsTx(tx, 'DISCOUNT', entry.sourceKey);
+    await tx.dlmUser.update({
+      where: { dlmId: owner.dlmId },
+      data: { loyaltyPoints: { increment: entry.change } },
+      select: { dlmId: true },
+    });
+  }
 }
 
 // Several opening entries can belong to the same wallet after an account
@@ -327,16 +341,21 @@ export async function reverseSpendPointsTx(
   owner: Owner,
   sourceKey: string,
   original: Prisma.Decimal,
+  breakdown?: { sourceKey: string; change: Prisma.Decimal }[],
 ) {
   const row = await tx.loyaltySpend.findUnique({ where: { sourceKey } });
   let debit = original;
   if (row) {
     if (row.reversed || row.dlmId !== owner.dlmId) throw new Error('loyalty_reversal_mismatch');
     await tx.loyaltySpend.update({ where: { sourceKey }, data: { reversed: true } });
-    debit = (await reconcileDayTx(tx, owner.dlmId, row.businessDay, row.sourceOwner, sourceKey)).delta.negated();
+    const { delta, changes } = await reconcileDayTx(tx, owner.dlmId, row.businessDay, row.sourceOwner, sourceKey);
+    debit = delta.negated();
+    // When a reversal removes another receipt's catch-up, the aggregate
+    // alone would burn unrelated old lots and leave stale excluded points.
+    if (breakdown) breakdown.push(...changes);
   } else {
     debit = await legacyAwardDebitTx(tx, owner.dlmId, sourceKey, original);
   }
-  if (!debit.isZero()) await tagPointsTx(tx, 'REVERSAL', sourceKey);
+  if (!breakdown && !debit.isZero()) await tagPointsTx(tx, 'REVERSAL', sourceKey);
   return debit;
 }

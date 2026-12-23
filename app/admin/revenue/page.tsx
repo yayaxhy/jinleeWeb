@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { CouponSource, CouponStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { resolveWalletDelta, transactionDeltaSelection } from '@/lib/wallet-ledger';
+import { redemptionCashFlows, redemptionExpenseRows } from '@/lib/admin/point-redemption-finance';
 import { DISCOUNT_REBATE_TYPES, discountRebateContribution } from '@/lib/admin/revenue-wallet';
 import { getServerSession } from '@/lib/session';
 import { canViewRevenue } from '@/lib/admin';
@@ -345,18 +346,21 @@ export default async function AdminRevenuePage(props: PageProps) {
   const revertedOrderGross = dec(revertedOrderRows[0]?.reverted_order_gross);
   const revertedOrderFee = dec(revertedOrderRows[0]?.reverted_order_fee);
   const giftGrossNet = giftGross.sub(revertedGiftGross);
-  const giftPaidNet = giftPaid.sub(revertedGiftPaid);
+  const pointFlows = await redemptionCashFlows({
+    start, end, excludeDlmIds: excludeMemberResolved.excludeDlmIds, excludeDiscordIds: excludeMemberResolved.excludeDiscordIds,
+  });
+  const giftPaidNet = giftPaid.sub(revertedGiftPaid).sub(pointFlows.giftNet);
   const giftSubsidyNet = giftSubsidy.sub(revertedGiftSubsidy);
   const giftFee = dec(giftAgg._sum.feeAmount);
   const giftFeeNet = giftFee.sub(revertedGiftFee);
-  const orderGross = dec(orderAgg._sum.grossAmount);
-  const orderNet = dec(orderAgg._sum.netAmount);
+  const orderGross = dec(orderAgg._sum.grossAmount).add(pointFlows.flowGrossCorrection);
+  const orderNet = dec(orderAgg._sum.netAmount).add(pointFlows.flowPayoutCorrection);
   const orderFee = orderGross.sub(orderNet);
-  const totalPaidFlow = giftPaidNet.add(orderGross);
+  const totalPaidFlow = giftPaidNet.add(orderGross).sub(pointFlows.orderNet);
   const totalFaceFlow = giftGrossNet.add(orderGross);
-  const rawFeeFromOrderAndGiftModel = giftFee.add(orderFee);
+  const rawFeeFromOrderAndGiftModel = giftFee.add(orderFee).add(pointFlows.reversedCommission);
   const commissionOtherSources = commissionTotalAll.sub(rawFeeFromOrderAndGiftModel);
-  const feeFromOrderAndGiftModel = giftFeeNet.add(orderFee).sub(revertedOrderFee);
+  const feeFromOrderAndGiftModel = giftFeeNet.add(orderFee).sub(revertedOrderFee).add(pointFlows.reversedCommission);
   const commissionTotalNet = commissionTotalAll.sub(revertedGiftFee).sub(revertedOrderFee);
   const commissionTotalNetAll = commissionTotalAll.sub(revertedGiftFee).sub(revertedOrderFee);
   const discountRebateWhere: Prisma.IndividualTransactionWhereInput = {
@@ -590,11 +594,11 @@ export default async function AdminRevenuePage(props: PageProps) {
   const pointShopCouponExpense = dec(pointShopCouponConsumedAgg._sum.consumeAmount);
   const pointShopCouponExpenseNet = pointShopCouponExpense.add(voucherReversals.pointShopAdjustment);
   const pointShopBalanceExpense = dec(pointShopBalanceAgg._sum.consumeAmount);
-  const totalExpenseAmount = expenseBreakdown.totalAmount
+  const totalExpenseAmount = expenseBreakdown.totalAmount.add(pointFlows.expense)
     .add(couponExpenseAmount)
     .add(pointShopCouponExpenseNet)
     .add(pointShopBalanceExpense);
-  const totalExpenseCount = expenseBreakdown.totalCount + couponExpenseCount
+  const totalExpenseCount = expenseBreakdown.totalCount + pointFlows.count + couponExpenseCount
     + pointShopCouponConsumedAgg._count.id + pointShopBalanceAgg._count.id
     + voucherReversals.rows.filter((row) => row.kind !== 'lottery').length;
 
@@ -810,6 +814,9 @@ export default async function AdminRevenuePage(props: PageProps) {
             <p>积分商城券已使用：{pointShopCouponConsumedAgg._count.id}笔，¥{formatNumber(pointShopCouponExpense, 4)}</p>
             <p>券撤销调整（原使用月保留／撤销月冲回）：¥{formatNumber(voucherReversals.couponAdjustment.add(voucherReversals.pointShopAdjustment), 4)}</p>
             <p>积分商城余额到账：{pointShopBalanceAgg._count.id}笔，¥{formatNumber(pointShopBalanceExpense, 4)}</p>
+            {redemptionExpenseRows(pointFlows).map((row) => (
+              <p key={row.reason}>{row.reason}：{row.count}笔，¥{formatNumber(row.amount, 4)}</p>
+            ))}
             <p className="font-semibold text-white">总支出：{totalExpenseCount}笔，¥{formatNumber(totalExpenseAmount, 4)}</p>
             <p>总扣款金额(收入）：¥{formatNumber(pureProfitAgg._sum.amount, 4)}</p>
           </div>

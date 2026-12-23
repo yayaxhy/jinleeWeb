@@ -115,7 +115,7 @@ export type TrialRow = {
   coupon: boolean;
   reversed: boolean;
 };
-type Fact = TrialRow & { group: string; source?: string; number?: number | null };
+type Fact = TrialRow & { redeemedPaid?: string; group: string; source?: string; number?: number | null };
 function validateSpend(value: unknown): Fact {
   const r = object(value);
   const type = r.type;
@@ -148,6 +148,7 @@ async function originalSpends(tx: Tx, dlmId: string, day: string): Promise<Fact[
     time: Date;
     vip: number | null;
     paid: Prisma.Decimal | null;
+    redeemedPaid: Prisma.Decimal | null;
     bonus: Prisma.Decimal | null;
     group: string;
     own: boolean;
@@ -155,7 +156,7 @@ async function originalSpends(tx: Tx, dlmId: string, day: string): Promise<Fact[
     reversed: boolean;
   };
   const rows = await tx.$queryRaw<Payment[]>`
-    SELECT s."sourceKey" AS source,o."displayNo" AS number,CASE WHEN t."Transid" IS NOT NULL THEN coalesce(o."createdAt",g."createdAt") END AS time,s."vipLevel" AS vip,
+    SELECT s."redeemedPaid",s."sourceKey" AS source,o."displayNo" AS number,CASE WHEN t."Transid" IS NOT NULL THEN coalesce(o."createdAt",g."createdAt") END AS time,s."vipLevel" AS vip,
       s."eligiblePaid"+coalesce(g."giverFromBonus",a."hostFromBonus"-coalesce(c."bonusBalanceDelta",0)) AS paid,
       coalesce(g."giverFromBonus",a."hostFromBonus"-coalesce(c."bonusBalanceDelta",0)) AS bonus,
       s."sourceOwner" AS "group",s."weekendEligible" AS own,s.coupon,s.reversed
@@ -180,6 +181,7 @@ async function originalSpends(tx: Tx, dlmId: string, day: string): Promise<Fact[
       group: r.group,
       source: r.source,
       number: r.number,
+      redeemedPaid: r.redeemedPaid?.toFixed(),
       coupon: r.coupon,
       reversed: r.reversed,
     };
@@ -201,6 +203,7 @@ export function simulateSpend(rows: Fact[], day: string, calendar: CalendarRule[
       sourceKey: (r.type === 'ORDER' ? 'order:' : 'gift:') + i,
       businessDay: day,
       eligiblePaid,
+      redeemedPaid: r.redeemedPaid == null ? null : new D(r.redeemedPaid),
       policy,
       vipRate: new D(vip[r.vip]).div(100),
       coupon: r.coupon,
@@ -260,6 +263,7 @@ export async function pointTrial(tx: Tx, input: Input) {
     );
     trial.push({
       ...draft,
+      validFrom: undefined,
       startsOn: day,
       lastDay: day,
       endsOn: day,
@@ -302,6 +306,7 @@ export async function voucherSources(tx: Tx, dlmId: string, day: string) {
     LEFT JOIN gift_audit g ON f.source='gift:'||g.id
     WHERE f.owner=${dlmId} AND f.posted>=(${day}::date::timestamp AT TIME ZONE 'Europe/Berlin' AT TIME ZONE 'UTC')
       AND f.posted<((${day}::date+1)::timestamp AT TIME ZONE 'Europe/Berlin' AT TIME ZONE 'UTC')
+      AND NOT EXISTS (SELECT 1 FROM "PointRedemption" r WHERE r."sourceKey"=f.source)
     ORDER BY f.posted DESC,f.source`;
   requireValue(rows.length, '这一天没有可代入的交易。');
   return rows.map((r) => ({
@@ -358,6 +363,8 @@ export async function voucherTrial(tx: Tx, input: Input) {
   }
   const { dlmId } = await lookupAccount(tx, input.dlmId, 'DLM');
   const source = text(input.source);
+  requireValue(!await tx.loyaltySpend.findFirst({ where: { sourceKey: source, dlmId, redeemedPaid: { not: null } } }),
+    '该笔交易已使用积分抵扣，无法使用优惠券。');
   const [row] = await tx.$queryRaw<
     FinancialFact[]
   >`SELECT * FROM loyalty_finance WHERE owner=${dlmId} AND source=${source}`;

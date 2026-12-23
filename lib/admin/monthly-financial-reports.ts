@@ -5,6 +5,7 @@ import ExcelJS from 'exceljs';
 import { CouponSource, CouponStatus, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { resolveWalletDelta } from '@/lib/wallet-ledger';
+import { redemptionCashFlows, redemptionExpenseRows, redemptionExportRows } from '@/lib/admin/point-redemption-finance';
 import { DISCOUNT_REBATE_TYPES, discountRebateContribution } from '@/lib/admin/revenue-wallet';
 import {
   isNewEntityReportMonth,
@@ -787,20 +788,23 @@ async function loadMonthlyRevenueData(params: {
   const revertedOrderGross = decimalSum(revertedOrderRows, 'revertedOrderGross');
   const revertedOrderFee = decimalSum(revertedOrderRows, 'revertedOrderFee');
   const giftGrossNet = giftGross.sub(revertedGiftGross);
-  const giftPaidNet = giftPaid.sub(revertedGiftPaid);
+  const pointFlows = await redemptionCashFlows({
+    start, end, excludeDlmIds: excludeMemberResolved.excludeDlmIds, excludeDiscordIds: excludeMemberResolved.excludeDiscordIds,
+  });
+  const giftPaidNet = giftPaid.sub(revertedGiftPaid).sub(pointFlows.giftNet);
   const giftSubsidyNet = giftSubsidy.sub(revertedGiftSubsidy);
   const giftFee = decimalSum(giftAuditRows, 'feeAmount');
   const giftFeeNet = giftFee.sub(revertedGiftFee);
   const giftReferralNet = giftReferralExpenseRow.amount;
   const orderReferralExpenseRow = summarizeOrderReferralExpenseRows(referralPayoutRows);
   const orderReferral = orderReferralExpenseRow.amount;
-  const orderGross = decimalSum(orderRows, 'grossAmount');
-  const orderNet = decimalSum(orderRows, 'netAmount');
+  const orderGross = decimalSum(orderRows, 'grossAmount').add(pointFlows.flowGrossCorrection);
+  const orderNet = decimalSum(orderRows, 'netAmount').add(pointFlows.flowPayoutCorrection);
   const orderFee = orderGross.sub(orderNet);
-  const totalPaidFlow = giftPaidNet.add(orderGross);
+  const totalPaidFlow = giftPaidNet.add(orderGross).sub(pointFlows.orderNet);
   const totalFaceFlow = giftGrossNet.add(orderGross);
-  const rawFeeFromOrderAndGiftModel = giftFee.add(orderFee);
-  const feeFromOrderAndGiftModel = giftFeeNet.add(orderFee).sub(revertedOrderFee);
+  const rawFeeFromOrderAndGiftModel = giftFee.add(orderFee).add(pointFlows.reversedCommission);
+  const feeFromOrderAndGiftModel = giftFeeNet.add(orderFee).sub(revertedOrderFee).add(pointFlows.reversedCommission);
   const commissionOtherSources = commissionTotal.sub(rawFeeFromOrderAndGiftModel);
   const commissionTotalNetAll = commissionTotal.sub(revertedGiftFee).sub(revertedOrderFee);
   const discountDeductionTotal = discountRebateRows.reduce(
@@ -926,11 +930,12 @@ async function loadMonthlyRevenueData(params: {
     giftWallCouponCount +
     unknownCouponCount +
     pointShopCouponRows.length + voucherReversals.rows.filter((row) => row.kind !== 'lottery').length;
-  const totalExpenseAmount = expenseBreakdown.totalAmount.add(couponExpenseAmount).add(pointShopBalanceAmount);
-  const totalExpenseCount = expenseBreakdown.totalCount + couponExpenseCount + pointShopBalanceRows.length;
+  const totalExpenseAmount = expenseBreakdown.totalAmount.add(pointFlows.expense).add(couponExpenseAmount).add(pointShopBalanceAmount);
+  const totalExpenseCount = expenseBreakdown.totalCount + pointFlows.count + couponExpenseCount + pointShopBalanceRows.length;
   const manualIncomeAdjustment = dec(pureProfitAgg._sum.amount);
 
   return {
+    pointFlows,
     manualAdjustments: voucherReversals.manualAdjustments,
     start,
     end,
@@ -1375,6 +1380,10 @@ const buildIncomeStatementExpenseRows = (
   // voucher-expense management-accounting convention.
   ...buildCouponExpenseRows(data),
   ...buildVoucherReversalExpenseRows(data),
+  ...redemptionExpenseRows(data.pointFlows).filter((row) => row.count > 0)
+    .map(({ reason, amount, count }) => ({
+      source: reason, date: '', description: reason, amount, count, note: '',
+    })),
   ...(data.totals.pointShopBalanceCount > 0
     ? [{
         source: '积分商城',
@@ -1735,6 +1744,7 @@ function buildAdminRevenueDataWorkbook(
     { section: '券撤销调整', key: 'Coupon 券成本调整', value: data.totals.voucherCouponAdjustment.toString() },
     { section: '券撤销调整', key: '积分商城券成本调整', value: data.totals.voucherPointShopAdjustment.toString() },
     { section: '券撤销调整', key: '抽奖奖品成本调整', value: data.totals.voucherLotteryAdjustment.toString() },
+    ...redemptionExportRows(data.pointFlows),
     { section: '支出记录(Expense + 邀请)', key: '总支出', value: data.totals.totalExpenseAmount.toString() },
     { section: '支出记录(Expense + 邀请)', key: '总支出笔数', value: data.totals.totalExpenseCount },
     { section: '抽成详情', key: '打赏面值流水', value: data.totals.giftGrossNet.toString() },

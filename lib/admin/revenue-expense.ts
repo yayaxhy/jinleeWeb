@@ -133,6 +133,8 @@ export async function getRevenueOrderReferralRows(params: {
     ? Prisma.sql` AND r."inviterId" NOT IN (${Prisma.join(excludeDiscordIds)})`
     : Prisma.empty;
 
+  const excludeHeld = excludeDiscordIds.length
+    ? Prisma.sql` AND h."inviterId" NOT IN (${Prisma.join(excludeDiscordIds)})` : Prisma.empty;
   return prisma.$queryRaw<RevenueOrderReferralRow[]>(Prisma.sql`
     SELECT
       rp."id",
@@ -153,7 +155,20 @@ export async function getRevenueOrderReferralRows(params: {
       AND rp."createdAt" < ${params.end}
       AND o."status" = 'ENDED'
       ${inviterExclusion}
-    ORDER BY rp."createdAt" DESC
+      AND NOT EXISTS (SELECT 1 FROM "ReferralHold" h WHERE h.id=rp.id)
+    UNION ALL
+    SELECT h.id, h."inviteeId", h."inviterId", h."orderId", h.amount, h."paidAt", o."endedAt", o."hostId", o."workerId"
+    FROM "ReferralHold" h JOIN "Order" o ON h."orderId"=o.id
+    WHERE h."sourceKey"='order:'||o.id AND h."paidAt">=${params.start} AND h."paidAt"<${params.end}
+      ${excludeHeld}
+    UNION ALL
+    SELECT h.id, h."inviteeId", h."inviterId", h."orderId", -h.amount, rv."createdAt", o."endedAt", o."hostId", o."workerId"
+    FROM "revert" rv JOIN "ReferralHold" h ON h."sourceKey"='order:'||substr(rv."originalTransactionId",7)
+    JOIN "Order" o ON h."orderId"=o.id
+    WHERE rv.status='SUCCESS' AND rv."originalTransactionId" LIKE 'ORDER:%' AND h.status='REVERSED'
+      AND h."paidAt" IS NOT NULL AND rv."createdAt">=${params.start} AND rv."createdAt"<${params.end}
+      ${excludeHeld}
+    ORDER BY "createdAt" DESC
   `);
 }
 
@@ -237,6 +252,8 @@ export async function getGiftReferralExpenseSummary(params: {
     ? Prisma.sql` AND ga."workerReferralInviterId" NOT IN (${Prisma.join(excludeDiscordIds)})`
     : Prisma.empty;
 
+  const heldExclusion = excludeDiscordIds.length
+    ? Prisma.sql` AND h."inviterId" NOT IN (${Prisma.join(excludeDiscordIds)})` : Prisma.empty;
   const [grossRows, revertedRows] = await Promise.all([
     db.$queryRaw<GiftReferralAggregateRow[]>(Prisma.sql`
       SELECT
@@ -269,6 +286,12 @@ export async function getGiftReferralExpenseSummary(params: {
       FROM "gift_audit" ga
       WHERE ga."createdAt" >= ${start}
         AND ga."createdAt" < ${params.end}
+        AND NOT EXISTS (SELECT 1 FROM "ReferralHold" h WHERE h."sourceKey"='gift:'||ga.id)
+      UNION ALL
+      SELECT coalesce(sum(h.amount),0),count(*)::numeric
+      FROM "ReferralHold" h
+      WHERE h."sourceKey" LIKE 'gift:%' AND h."paidAt">=${start} AND h."paidAt"<${params.end}
+        ${heldExclusion}
     `),
     db.$queryRaw<GiftReferralAggregateRow[]>(Prisma.sql`
       SELECT
@@ -308,7 +331,9 @@ export async function getGiftReferralExpenseSummary(params: {
     `),
   ]);
 
-  const gross = grossRows[0] ?? { amount: new Prisma.Decimal(0), count: 0 };
+  const gross = grossRows.reduce<{ amount: Prisma.Decimal; count: number }>((a, row) => ({
+    amount: a.amount.add(dec(row.amount)), count: a.count + toCount(row.count),
+  }), { amount: new Prisma.Decimal(0), count: 0 });
   const reverted = revertedRows[0] ?? { amount: new Prisma.Decimal(0), count: 0 };
 
   return {

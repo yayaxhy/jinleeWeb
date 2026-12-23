@@ -2,6 +2,8 @@
 
 import { Fragment, useId, useState } from 'react';
 import type { HistoryPage } from '@/lib/loyalty-history';
+import { redemptionSourceLabel } from '@/lib/redemption-display';
+import { SourceDetail } from './SourceDetail';
 
 type Entry = HistoryPage['entries'][number];
 const labels: Record<string,string> = {
@@ -11,12 +13,6 @@ const labels: Record<string,string> = {
 };
 const date = new Intl.DateTimeFormat('sv-SE',{timeZone: 'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const time = new Intl.DateTimeFormat('en-GB',{timeZone: 'Europe/Berlin',hour:'2-digit',minute:'2-digit'});
-
-function SourceDetail({detail}: {detail: NonNullable<Entry['detail']>}) {
-  if (detail.kind === 'gift') return <>打赏给{detail.recipient} {detail.quantity} 个{detail.gift}，总金额：{detail.amount} 元</>;
-  if (detail.kind === 'order') return <>点单 #{detail.number} · {detail.recipient}，总金额：{detail.amount} 元</>;
-  return <>{detail.items.map(({itemName,quantity},i)=><div key={i}>商城兑换 · {itemName} × {quantity}</div>)}</>;
-}
 
 export function LoyaltyRows({rows}: {rows: Entry[]}) {
   const id = useId();
@@ -29,7 +25,7 @@ export function LoyaltyRows({rows}: {rows: Entry[]}) {
         const target = `${id}-source-${index}`;
         const at = new Date(row.createdAt);
         const open = expanded === index;
-        const label = labels[row.reason] ?? '其他调整';
+        const label = redemptionSourceLabel(row.reason) ?? labels[row.reason] ?? '其他调整';
         const positive = !row.delta.startsWith('-') && row.delta !== '0';
         return (
           <Fragment key={target}>

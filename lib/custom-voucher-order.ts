@@ -4,7 +4,7 @@ import { NEW_ENTITY_OPERATIONS_STARTED_AT } from './operating-entity-cutover';
 
 type DiscountFailure =
   | 'order_not_found' | 'legacy_order' | 'not_order_host' | 'order_not_ended'
-  | 'order_reverted' | 'already_used' | 'no_coupon' | 'no_fee' | 'insufficient_data';
+  | 'order_reverted' | 'points_already_redeemed' | 'coupon_points_spent' | 'already_used' | 'no_coupon' | 'no_fee' | 'insufficient_data';
 
 export type CustomOrderDiscountResult =
   | { status: 'applied'; kind: 'coupon'; consumeAmount: Prisma.Decimal; couponId: string }
@@ -20,7 +20,7 @@ type Dependencies = {
 
 const failureStatuses = new Set<DiscountFailure>([
   'order_not_found', 'not_order_host', 'order_not_ended', 'order_reverted',
-  'already_used', 'no_coupon', 'no_fee', 'insufficient_data',
+  'points_already_redeemed', 'coupon_points_spent', 'already_used', 'no_coupon', 'no_fee', 'insufficient_data',
 ]);
 
 /** New rule-based vouchers share the Bot's audited settlement transaction.

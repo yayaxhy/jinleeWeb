@@ -131,7 +131,7 @@
 }
 .loyalty-ui .lo-nav {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   background: var(--lo-paper);
   border-radius: 17px;
   box-shadow: var(--shade);
@@ -471,9 +471,44 @@
 body:has(.lo-dialog[open]) {
   overflow: hidden;
 }
+.loyalty-ui .lo-redemption-tiers {
+  display: grid;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.loyalty-ui .lo-redemption-tiers > div {
+  display: grid;
+  grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) minmax(4.1em,0.7fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.loyalty-ui .lo-redemption-tiers .lo-tier-head::after {
+  content: "";
+  width: calc(4em + 26px);
+}
+.loyalty-ui .lo-redemption-tiers input {
+  width: 100%;
+  min-width: 0;
+}
+.loyalty-ui .lo-redemption-tiers .lo-tier-head {
+  font-weight: 600;
+}
+@media (max-width: 560px) {
+  .loyalty-ui .lo-redemption-tiers > div {
+    font-size: .82rem;
+    gap: 4px;
+  }
+  .loyalty-ui .lo-redemption-tiers input,
+  .loyalty-ui .lo-redemption-tiers button {
+    padding-inline: 5px;
+  }
+  .loyalty-ui .lo-redemption-tiers .lo-tier-head::after {
+    width: calc(4em + 12px);
+  }
+}
 @container loyalty (max-width:1100px) {
   .loyalty-ui .lo-nav {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
   }
   .loyalty-ui .lo-tiers {
     grid-template-columns: repeat(7, 1fr);

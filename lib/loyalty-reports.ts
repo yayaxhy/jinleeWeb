@@ -15,8 +15,10 @@ const filterReasons = (value: unknown) => {
   const reason = text(value);
   if (!reason) return Prisma.empty;
   requireValue(Object.hasOwn(sources, reason));
+  if (reason === 'REDEMPTION_ADJUSTMENT')
+    return Prisma.sql`AND l.reason IN ('REDEMPTION_ADJUSTMENT','REDEMPTION_REVERSAL','REDEMPTION_REFUND')`;
   return reason === 'OTHER'
-    ? Prisma.sql`AND l.reason NOT IN (${Prisma.join(Object.keys(sources).filter((k) => k !== 'OTHER'))})`
+    ? Prisma.sql`AND l.reason NOT IN (${Prisma.join(Object.keys(sources).filter((k) => k !== 'OTHER').concat('REDEMPTION_REVERSAL', 'REDEMPTION_REFUND'))})`
     : Prisma.sql`AND l.reason=${reason}`;
 };
 async function bounds(tx: Tx, input: Input, defaultMonth = false) {
@@ -101,7 +103,7 @@ export async function ledgerPage(tx: Tx, input: Input) {
     }),
     tx.loyaltyOperation.findMany({ where: { corrects: { in: keys } }, select: { corrects: true, id: true } }),
   ]);
-  type Posting = { paid: string; total: string; coupon: boolean; reversed: boolean; awarded: string };
+  type Posting = { redeemed?: boolean; paid: string; total: string; coupon: boolean; reversed: boolean; awarded: string };
   return {
     owner,
     page,
@@ -110,10 +112,12 @@ export async function ledgerPage(tx: Tx, input: Input) {
       const s = spends.find((x) => x.sourceKey === row.sourceKey);
       const policy = s ? readPolicy(s.policy) : null;
       const facts = row.postingFacts as Posting | null;
+      const adjustment = ['REDEMPTION_REVERSAL','REDEMPTION_REFUND','REDEMPTION_ADJUSTMENT'].includes(row.reason);
       const formula =
         s && facts
           ? spendEntitlement(
-              { ...s, coupon: facts.coupon, reversed: facts.reversed, eligiblePaid: new D(facts.paid) },
+              { ...s, redeemedPaid: facts.redeemed ? new D(facts.paid) : null,
+                coupon: facts.coupon, reversed: facts.reversed, eligiblePaid: new D(facts.paid) },
               new D(facts.total),
             )
           : null;
@@ -122,7 +126,7 @@ export async function ledgerPage(tx: Tx, input: Input) {
       return {
         id: String(row.id),
         time: row.createdAt.toISOString(),
-        reason: row.reason,
+        reason: adjustment ? 'REDEMPTION_ADJUSTMENT' : row.reason,
         source: row.sourceKey,
         delta: row.delta.toFixed(),
         balance: row.balanceAfter.toFixed(),
@@ -130,7 +134,7 @@ export async function ledgerPage(tx: Tx, input: Input) {
         detail: row.sourceKey ? (details.get(row.sourceKey) ?? null) : null,
         manual: manual ? { ...manual, corrected: correction?.id ?? null } : null,
         calculation:
-          s && policy
+          s && policy && !(row.reason.startsWith('REDEMPTION') && !facts)
             ? {
                 policy,
                 day: s.businessDay,
@@ -140,7 +144,7 @@ export async function ledgerPage(tx: Tx, input: Input) {
                 total: facts ? new D(facts.total).toFixed() : null,
                 base: formula?.base.toFixed() ?? null,
                 multiple: formula?.multiple ?? null,
-                rate: s.vipRate.mul(100).toFixed(),
+                rate: facts?.redeemed ? '0' : s.vipRate.mul(100).toFixed(),
                 level: s.vipLevel,
                 vip: formula?.vip.toFixed() ?? null,
                 awarded: facts ? new D(facts.awarded).toFixed() : null,
@@ -202,8 +206,10 @@ export async function analysis(tx: Tx, input: Input) {
         ELSE 0 END),0) AS extra,
       coalesce(sum(delta) FILTER (WHERE reason IN ('DISCOUNT','REVERSAL')),0) AS adjustments,
       coalesce(-sum(delta) FILTER (WHERE reason='SHOP'),0) AS spent,
+      coalesce(sum(delta) FILTER (WHERE reason='REDEMPTION'),0) AS redeemed,
+      coalesce(sum(delta) FILTER (WHERE reason IN ('REDEMPTION_ADJUSTMENT','REDEMPTION_REVERSAL','REDEMPTION_REFUND')),0) AS repriced,
       coalesce(sum(delta) FILTER (WHERE reason IN ('MANUAL_ADD','MANUAL_DEBIT','MANUAL_CORRECT')),0) AS manual,
-      coalesce(sum(delta) FILTER (WHERE reason NOT IN ('ORDER','GIFT','CATCH_UP','VOICE','CHAT','VIP','SPEND','SHOP','DISCOUNT','REVERSAL','MANUAL_ADD','MANUAL_DEBIT','MANUAL_CORRECT')
+      coalesce(sum(delta) FILTER (WHERE reason NOT IN ('ORDER','GIFT','CATCH_UP','VOICE','CHAT','VIP','SPEND','SHOP','DISCOUNT','REVERSAL','REDEMPTION','REDEMPTION_ADJUSTMENT','REDEMPTION_REVERSAL','REDEMPTION_REFUND','MANUAL_ADD','MANUAL_DEBIT','MANUAL_CORRECT')
         OR (reason IN ('ORDER','GIFT','VOICE','CHAT','VIP','SPEND') AND delta<=0)),0) AS other
     FROM selected`;
   // The two balance snapshots describe the selected wallets at the bounds,
@@ -251,14 +257,15 @@ export async function analysis(tx: Tx, input: Input) {
       SELECT s.*,sum(CASE WHEN s."weekendEligible" THEN s."eligiblePaid" ELSE 0 END)
           OVER (PARTITION BY s."sourceOwner",s."businessDay") AS day_total
       FROM "LoyaltySpend" s WHERE NOT s.reversed AND s."businessDay" BETWEEN ${from} AND ${to}
-        AND (${dlmId}::text IS NULL OR s."dlmId"=${dlmId}) AND s.policy->>'eventId' IS NOT NULL ${campaign}
+        AND (${dlmId}::text IS NULL OR s."dlmId"=${dlmId})
     ), compared AS (
       SELECT *,s."weekendEligible" AND s."eligiblePaid">0 AS counted,
+        CASE WHEN s."redeemedPaid" IS NOT NULL THEN s.awarded ELSE
         round(s."eligiblePaid"*(s.policy->>'base')::numeric*(s."vipRate"+CASE
           WHEN s.coupon OR s."sourceKey" LIKE 'order:%' THEN 1
           WHEN s."weekendEligible" THEN (s.policy->>'regular')::numeric
-          ELSE (s.policy->>'ordinary')::numeric END),4) AS daily
-      FROM all_spend s WHERE true ${byType}
+          ELSE (s.policy->>'ordinary')::numeric END),4) END AS daily
+      FROM all_spend s WHERE s.policy->>'eventId' IS NOT NULL ${campaign} ${byType}
     ) SELECT count(DISTINCT "dlmId") FILTER (WHERE counted)::numeric AS people,
       count(DISTINCT "dlmId") FILTER (WHERE counted AND day_total>=(policy->>'gate')::numeric)::numeric AS reached,
       coalesce(sum("eligiblePaid") FILTER (WHERE counted),0) AS paid,coalesce(sum(awarded),0) AS actual,
@@ -281,5 +288,44 @@ export async function analysis(tx: Tx, input: Input) {
         ? effect.reached.mul(100).div(effect.people).toDecimalPlaces(2).toFixed() + '%'
         : '—',
     } as Record<string, string>,
+  };
+}
+
+export async function redemptionReport(tx: Tx, input: Input) {
+  const { lo, hi, from, to } = await bounds(tx, input, true);
+  const page = pageOf(input.page);
+  // Count only effective receipts. The history below retains cancellations,
+  // including reversals recorded in a later reporting period.
+  const [totals] = await tx.$queryRaw<Array<Record<string, Prisma.Decimal>>>`
+    SELECT count(DISTINCT s."dlmId")::numeric AS people, count(*)::numeric AS receipts,
+      coalesce(sum(r.points),0) AS points, coalesce(sum(r."rewardAdjustment"),0) AS adjustment,
+      coalesce(sum(r.amount),0) AS amount, coalesce(sum(r."savedReferrals"),0) AS saved,
+      coalesce(sum(greatest(0,r.payout-(r.gross-r.amount))),0) AS loss
+    FROM "PointRedemption" r JOIN "LoyaltySpend" s USING ("sourceKey")
+    WHERE r."createdAt">=${lo} AND r."createdAt"<${hi} AND r."reversedAt" IS NULL`;
+  const rows = await tx.$queryRaw<Array<{
+    sourceKey: string; dlmId: string; createdAt: Date; reversedAt: Date | null;
+    points: Prisma.Decimal; gross: Prisma.Decimal; amount: Prisma.Decimal; number: number | null;
+  }>>`
+    SELECT r."sourceKey",s."dlmId",r."createdAt",r."reversedAt",r.points,r.gross,r.amount,o."displayNo" AS number
+    FROM "PointRedemption" r JOIN "LoyaltySpend" s USING ("sourceKey")
+    LEFT JOIN "Order" o ON r."sourceKey" LIKE 'order:%' AND o.id=substr(r."sourceKey",7)
+    WHERE r."createdAt">=${lo} AND r."createdAt"<${hi}
+    ORDER BY r."createdAt" DESC,r."sourceKey" DESC LIMIT ${size + 1} OFFSET ${(page - 1) * size}`;
+  const owners = await tx.dlmUser.findMany({
+    where: { dlmId: { in: [...new Set(rows.map(r => r.dlmId))] } },
+    select: { dlmId: true, discordDisplayName: true, wechatDisplayName: true,
+      member: { select: { serverDisplayName: true } } },
+  });
+  const names = new Map(owners.map(o => [o.dlmId,
+    o.member?.serverDisplayName?.trim() || o.discordDisplayName?.trim() || o.wechatDisplayName?.trim()]));
+  return {
+    from, to, page, more: rows.length > size,
+    totals: Object.fromEntries(Object.entries(totals).map(([k,v]) => [k, print(v)])),
+    rows: rows.slice(0, size).map(r => ({
+      source: r.sourceKey, owner: names.get(r.dlmId) || r.dlmId, dlmId: r.dlmId,
+      number: r.number, time: r.createdAt.toISOString(), reversed: !!r.reversedAt,
+      points: print(r.points), amount: print(r.amount), gross: print(r.gross), paid: print(r.gross.sub(r.amount)),
+    })),
   };
 }

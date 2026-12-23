@@ -103,6 +103,7 @@ export async function archiveMigrationTree(context: MigrationArchiveContext, mod
 // IndividualTransaction.discordId are deliberately absent.
 export const migrationExtraOwnerFields: Record<string, { dlm?: string[]; member?: string[]; peiwan?: string[] }> = {
   LoyaltySpend: { dlm: ['dlmId'] }, LoyaltyLedger: { dlm: ['dlmId'] },
+  PointLot: { dlm: ['dlmId'] }, ReferralHold: { dlm: ['inviterDlmId', 'inviteeDlmId'] },
   Coupon: { member: ['discordId'] }, Withdraw: { member: ['discordId'] }, Recharge: { member: ['toWhom'] },
   FarmPlot: { member: ['discordUserId'] }, FarmActionLog: { member: ['discordUserId'] },
   FarmVisit: { member: ['viewerDiscordId', 'targetDiscordId'] },

@@ -6,9 +6,11 @@ import { decimal, json, object, text, requireValue, runOperation, type Tx, type 
 import {
   cycles,
   dateText,
+  berlinTime,
   isoDay,
   shiftDay,
   ruleNames,
+  redemptionScopes,
   ruleStatus,
   seriesStamp,
   kinds,
@@ -34,6 +36,35 @@ function integer(input: unknown, label: string, minimum = 1, maximum = 99, custo
 }
 export function parseSettings(kind: RuleKind, input: unknown): Settings {
   const s = object(input);
+  if (kind === 'REDEEM') {
+    requireValue(typeof s.enabled === 'boolean');
+    const value = (n: unknown, maximum: number) => {
+      const raw = typeof n === 'number' ? String(n) : text(n);
+      requireValue(/^[1-9]\d{0,8}$/.test(raw) && +raw <= maximum, m.points);
+      return +raw;
+    };
+    return { enabled: s.enabled, rate: value(s.rate, 999999999), minimum: value(s.minimum, 999999999),
+      hours: value(s.hours, 8760) };
+  }
+  if (kind === 'SUPER') {
+    const scope = text(s.scope) as keyof typeof redemptionScopes;
+    requireValue(Object.hasOwn(redemptionScopes, scope) && typeof s.monthly === 'boolean');
+    const tierError = m.redemptionTiers;
+    requireValue(Array.isArray(s.tiers) && s.tiers.length > 0, tierError);
+    const tiers: [number,string][] = [];
+    for (const pair of s.tiers) {
+      requireValue(Array.isArray(pair) && pair.length === 2, tierError);
+      const points = String(pair[0]);
+      const cash = decimal(pair[1], 2, '999999999.99', tierError, '0.01');
+      const last = tiers.at(-1);
+      requireValue(/^[1-9]\d{0,8}$/.test(points) && (!last || (+points > last[0] && cash.gt(last[1]))), tierError);
+      tiers.push([Number(points), cash.toFixed()]);
+    }
+    const startTime = s.startTime == null ? '00:00' : text(s.startTime);
+    const endTime = s.monthly || s.endTime == null ? '23:59' : text(s.endTime);
+    requireValue([startTime, endTime].every(t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)), m.redemptionTime);
+    return { monthly: s.monthly, scope, tiers, startTime, endTime };
+  }
   if (kind === 'BASE') {
     const base = integer(s.base, '每元基础分');
     requireValue(
@@ -95,11 +126,22 @@ function validateDates(kind: RuleKind, from: string, end: string | null, today: 
   requireValue(allowToday ? from >= today : from > today, allowToday ? m.changed : m.future);
   if (end || kind === 'DATED' || kind === 'PROMO') {
     requireValue(end && isoDay(end), '请选择结束日期。');
-    requireValue(end >= from, m.dateOrder);
+    requireValue(end >= from, kind === 'SUPER' ? m.redemptionTime : m.dateOrder);
   }
 }
+async function validateSuperTiming(tx: Tx, s: Settings, start: string, end: string | null, immediate = false) {
+  requireValue(s.monthly || end, '请选择结束日期。');
+  const [r] = await tx.$queryRaw<{ valid: boolean; expired: boolean }[]>`
+    WITH t AS (SELECT ${start}::date+${s.startTime ?? '00:00'}::time AS lo,
+                       ${end}::date+${s.endTime ?? '23:59'}::time AS hi)
+    SELECT ((${immediate} OR (lo AT TIME ZONE 'Europe/Berlin' AT TIME ZONE 'Europe/Berlin'=lo AND
+              (hi IS NULL OR lo<=hi))) AND (hi IS NULL OR hi AT TIME ZONE 'Europe/Berlin' AT TIME ZONE 'Europe/Berlin'=hi)) AS valid,
+       (hi IS NOT NULL AND (hi AT TIME ZONE 'Europe/Berlin')+interval '1 minute'<=clock_timestamp()) AS expired FROM t`;
+  requireValue(r.valid, m.redemptionTime);
+  requireValue(!r.expired, m.expiredEnd);
+}
 function nameOf(kind: RuleKind, input: unknown) {
-  if (kind === 'BASE' || kind === 'GIFT' || kind === 'RATE' || kind === 'LIMIT') return ruleNames[kind];
+  if (kind === 'BASE' || kind === 'GIFT' || kind === 'RATE' || kind === 'LIMIT' || kind === 'REDEEM') return ruleNames[kind];
   const name = text(input);
   requireValue(
     name && Array.from(name).length <= 40 && !/[\u0000-\u001f]/.test(name),
@@ -109,6 +151,11 @@ function nameOf(kind: RuleKind, input: unknown) {
 }
 function ruleView(row: LoyaltyRule, boundary?: CalendarRule): Rule {
   const until = boundary?.validUntil;
+  const last = until && new Date(until.getTime() - 1);
+  // A configured 19:38 includes that minute. Only another version replacing
+  // this one should be described as a supersession at the exclusive bound.
+  const naturalEnd = row.kind === 'SUPER' && last && row.endsOn && businessDay(last) === row.endsOn &&
+    berlinTime(last).split(' ')[1].slice(0, 5) === ((row.settings as Settings).endTime ?? '23:59');
   return {
     id: row.id,
     kind: row.kind as RuleKind,
@@ -118,7 +165,9 @@ function ruleView(row: LoyaltyRule, boundary?: CalendarRule): Rule {
     revision: row.revision,
     startsOn: row.startsOn,
     effectiveAt: row.effectiveAt?.toISOString() ?? null,
-    supersededAt: until && businessDay(until) === businessDay(new Date(until.getTime() - 1))
+    ...(row.kind === 'SUPER' ? { validFrom: boundary?.validFrom?.toISOString() ?? null,
+      validUntilIso: until?.toISOString() ?? null } : {}),
+    supersededAt: until && last && !naturalEnd && businessDay(until) === businessDay(last)
       ? until.toISOString() : null,
     endsOn: row.endsOn,
     stopBefore: row.stopBefore,
@@ -190,7 +239,7 @@ export function effectiveCalendar(rules: Rule[]): CalendarRule[] {
       const ends = [r.endsOn, r.stopBefore && shiftDay(r.stopBefore, -1), next && shiftDay(next.startsOn, -1)].filter(
         (v): v is string => !!v,
       );
-      return { ...r, lastDay: ends.sort()[0] ?? null };
+      return { ...r, validFrom: r.validFrom ? new Date(r.validFrom) : undefined, lastDay: ends.sort()[0] ?? null };
     });
 }
 export function firstConflict(calendar: CalendarRule[], preferred: number) {
@@ -278,7 +327,7 @@ export async function changeRule(client: PrismaClient, actor: string, input: Inp
       };
       if (action === 'RESTORE' || (action === 'SAVE' && input.copy === true)) {
         requireValue(
-          prior && (action === 'RESTORE' ? prior.status !== 'DRAFT' : ['WEEKLY', 'DATED', 'PROMO'].includes(kind)),
+          prior && (action === 'RESTORE' ? prior.status !== 'DRAFT' : ['WEEKLY', 'DATED', 'PROMO', 'SUPER'].includes(kind)),
         );
         const copy = action === 'SAVE';
         const row = await tx.loyaltyRule.create({
@@ -302,13 +351,14 @@ export async function changeRule(client: PrismaClient, actor: string, input: Inp
         const settings = parseSettings(kind, kind === 'BASE' && !Object.hasOwn(raw, 'rewards')
           ? { ...raw, rewards: inherited?.settings.rewards } : raw);
         const startsOn = text(input.startsOn);
-        const endsOn = ['WEEKLY', 'DATED', 'PROMO'].includes(kind) ? text(input.endsOn) || null : null;
+        const endsOn = ['WEEKLY', 'DATED', 'PROMO', 'SUPER'].includes(kind) ? text(input.endsOn) || null : null;
         validateDates(kind, startsOn, endsOn, day, true);
+        if (kind === 'SUPER') await validateSuperTiming(tx, settings, startsOn, endsOn);
         await validateProducts(tx, settings, kind);
         const series =
           kind === 'LIMIT'
             ? 'LIMIT:' + settings.itemIds![0]
-            : ['BASE', 'GIFT', 'RATE'].includes(kind)
+            : ['BASE', 'GIFT', 'RATE', 'REDEEM'].includes(kind)
               ? kind
               : (prior?.series ?? randomUUID());
         requireValue(!prior || prior.series === series);
@@ -334,6 +384,7 @@ export async function changeRule(client: PrismaClient, actor: string, input: Inp
         requireValue(!prior.endsOn || prior.endsOn >= day, m.expiredEnd);
         validateDates(kind, day, prior.endsOn, day, true);
         nameOf(kind, prior.name);
+        if (kind === 'SUPER') await validateSuperTiming(tx, prior.settings, day, prior.endsOn, true);
         await validateProducts(tx, parseSettings(kind, prior.settings), kind);
         let draft = prior;
         if (pending) {
@@ -369,16 +420,18 @@ export async function changeRule(client: PrismaClient, actor: string, input: Inp
           validateDates(kind, prior.startsOn, prior.endsOn, day);
           nameOf(kind, prior.name);
           const settings = parseSettings(kind, prior.settings);
+          if (kind === 'SUPER') await validateSuperTiming(tx, settings, prior.startsOn, prior.endsOn);
           await validateProducts(tx, settings, kind);
           next.status = 'PUBLISHED';
-          message = `已预约，将于 ${dateText(prior.startsOn)} 零点生效。`;
+          const at = kind === 'SUPER' ? settings.startTime ?? '00:00' : '零点';
+          message = `已预约，将于 ${dateText(prior.startsOn)} ${at}生效。`;
         } else if (action === 'CANCEL') {
           requireValue(ruleStatus(prior, day) === '待生效', '这项安排已生效，请刷新后查看。');
           next.status = 'CANCELLED';
           message = '已取消生效安排。';
         } else {
           requireValue(
-            ['DATED', 'WEEKLY', 'PROMO'].includes(kind) &&
+            ['DATED', 'WEEKLY', 'PROMO', 'SUPER'].includes(kind) &&
               ruleStatus(prior, day) === '生效中' &&
               !prior.stopBefore &&
               (!prior.lastDay || prior.lastDay > day) &&

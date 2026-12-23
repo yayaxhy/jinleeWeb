@@ -1289,6 +1289,8 @@ model GiftImage {
 }
 
 model GiftAudit {
+  receiverTransactionId String? @unique
+  payerAnonymous        Boolean?
   giverFromBonus           Decimal @default(0) @db.Decimal(19, 4)
   id                      String   @id @default(cuid())
   auditVersion            Int      @default(1) // v1 lacks complete applied-effect facts; only new writes use v2
@@ -3343,7 +3345,89 @@ model LoyaltyOperation {
   @@index([subject, createdAt])
 }
 
+
+/// Snapshot taken at payment. Ownership follows the original loyalty receipt.
+model RedemptionWindow {
+  sourceKey     String    @id
+  transactionId String    @unique
+  settledAt     DateTime
+  expiresAt     DateTime
+  baseRule      Int
+  settings      Json
+  campaigns     Json
+  spend         LoyaltySpend @relation(fields: [sourceKey], references: [sourceKey], onDelete: Restrict, onUpdate: NoAction)
+  redemption    PointRedemption?
+}
+
+model PointRedemption {
+  sourceKey           String    @id
+  ownerAtPayment      String
+  campaignId          Int?
+  refundTransactionId String    @unique
+  gross               Decimal   @db.Decimal(19, 4)
+  amount              Decimal   @db.Decimal(19, 4)
+  payout              Decimal   @db.Decimal(19, 4)
+  points              Decimal   @db.Decimal(19, 4)
+  rewardAdjustment    Decimal   @db.Decimal(19, 4)
+  incomeDelta         Decimal   @db.Decimal(19, 4)
+  bonusDelta          Decimal   @db.Decimal(19, 4)
+  rechargeDelta       Decimal   @db.Decimal(19, 4)
+  savedReferrals      Decimal   @db.Decimal(19, 4)
+  createdAt           DateTime  @default(now())
+  reversedAt          DateTime?
+  window              RedemptionWindow @relation(fields: [sourceKey], references: [sourceKey], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([createdAt, sourceKey])
+  @@index([reversedAt])
+}
+
+model ReferralHold {
+  id            String    @id
+  sourceKey     String
+  kind          String
+  orderId       String
+  inviterId     String
+  inviteeId     String
+  inviterDlmId  String
+  inviteeDlmId  String
+  amount        Decimal   @db.Decimal(19, 4)
+  dueAt         DateTime
+  createdAt     DateTime  @default(now())
+  status        String    @default("PENDING")
+  paidAt        DateTime?
+  transactionId String?   @unique
+
+  @@unique([sourceKey, kind])
+  @@index([status, dueAt])
+  @@index([paidAt])
+  @@index([inviteeDlmId, inviterDlmId, status])
+}
+
+model PointLot {
+  id          BigInt   @id @default(autoincrement())
+  dlmId       String
+  sourceKey   String?
+  ledgerId    BigInt?  @unique
+  original    Decimal  @db.Decimal(19, 4)
+  remaining   Decimal  @db.Decimal(19, 4)
+  credit      LoyaltyLedger? @relation(fields: [ledgerId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  allocations PointAllocation[]
+}
+
+model PointAllocation {
+  debitId BigInt
+  lotId   BigInt
+  amount  Decimal @db.Decimal(19, 4)
+  debit   LoyaltyLedger @relation(fields: [debitId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  lot     PointLot @relation(fields: [lotId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([debitId, lotId])
+}
+
 model LoyaltySpend {
+  // Day qualification and VIP spend retain the original amount.
+  redeemedPaid    Decimal? @db.Decimal(19, 4)
+  redemptionWindow RedemptionWindow?
   // Snapshot of the rule IDs, thresholds and multipliers applied at posting.
   policy          Json
   vipLevel        Int?
@@ -3397,6 +3481,8 @@ model LegacyLoyaltySource {
 }
 
 model LoyaltyLedger {
+  lot PointLot?
+  allocations PointAllocation[]
   recordedOwner  String?
   /// The actual qualifying payment, daily total and coupon state at posting.
   postingFacts   Json?

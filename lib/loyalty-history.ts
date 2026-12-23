@@ -1,7 +1,7 @@
 import { Prisma, type LoyaltyLedger } from '@prisma/client';
 
 const PAGE_SIZE = 30;
-type SourceDetail =
+export type SourceDetail =
   | { kind: 'gift'; recipient: string; quantity: string; gift: string; amount: string }
   | { kind: 'order'; recipient: string; number: number; amount: string }
   | { kind: 'shop'; items: { itemName: string; quantity: number }[] };
@@ -15,13 +15,16 @@ type HistoryRow = Pick<LoyaltyLedger,
 
 // Source identifiers come from the owner's ledger only. A second ownership
 // check on the original payment handles an account change between reads.
-export async function sourceDetails(client: HistoryClient, dlmId: string, rows: {sourceKey: string|null; reason: string}[]) {
+export async function sourceDetails(client: HistoryClient, dlmId: string, rows: {sourceKey: string|null; reason: string}[], received = false) {
   const details = new Map<string, SourceDetail>();
   const keys = rows.flatMap(r => r.sourceKey ? [r.sourceKey] : []);
   const gifts = keys.filter(key => key.startsWith('gift:')).map(key => key.slice(5));
   const orders = keys.filter(key => key.startsWith('order:')).map(key => key.slice(6));
   const carts = rows.flatMap(r => r.reason === 'SHOP' && r.sourceKey ? [r.sourceKey] : []);
   if (gifts.length || orders.length) {
+    // Only the authenticated payee can see a boss name on the income side.
+    // The payer's ID and other private account data never leave this query.
+
     const sources = await client.$queryRaw<SourceRow[]>`
       WITH src AS (
         SELECT 'gift:'||g.id AS key, g."paymentTransactionId" AS payment,
@@ -34,7 +37,10 @@ export async function sourceDetails(client: HistoryClient, dlmId: string, rows: 
       )
       SELECT src.key AS "sourceKey", src.gift, src.quantity, src.num AS "orderNo", src.amount,
              coalesce(nullif(m."serverDisplayName",''),CASE WHEN d."discordUserId" IS NOT NULL THEN nullif(d."discordDisplayName",'') END,nullif(d."wechatDisplayName",''),'—') AS recipient
-      FROM src JOIN "Transaction" t ON t."Transid"=src.payment
+      FROM src JOIN ${received ? Prisma.sql`(
+        SELECT "Transid", "createdAt", "fromId" AS "toId", "toId" AS "fromId",
+          "toDlmId" AS "fromDlmId", "fromDlmId" AS "toDlmId" FROM "Transaction"
+      )` : Prisma.sql`"Transaction"`} t ON t."Transid"=src.payment
       LEFT JOIN "LoyaltyProgram" policy ON policy.id=1 AND t."createdAt"<policy."launchedAt"
       LEFT JOIN "Member" old_giver ON t."fromDlmId" IS NULL AND old_giver."discordUserId"=t."fromId" AND policy.id IS NOT NULL
       LEFT JOIN "Member" old_recipient ON t."toDlmId" IS NULL AND old_recipient."discordUserId"=t."toId" AND policy.id IS NOT NULL

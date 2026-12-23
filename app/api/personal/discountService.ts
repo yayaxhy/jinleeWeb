@@ -27,6 +27,7 @@ export type ApplyDiscountResult =
   | { status: 'order_not_ended' }
   | { status: 'order_reverted' }
   | { status: 'already_used' }
+  | { status: 'points_already_redeemed' | 'coupon_points_spent' }
   | { status: 'no_coupon' }
   | { status: 'no_lottery' }
   | { status: 'no_fee' }
@@ -255,7 +256,7 @@ export async function applyDiscountForOrder(params: {
   }, { orderId, dlmId, kind, couponId: targetCouponId });
   if (customResult) return customResult;
 
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction<ApplyDiscountResult>(async (tx) => {
     // Read eligibility after acquiring the shared order lock: a reversal or
     // owner change may have committed while this request was waiting.
     await lockOrderForDiscountTx(tx, orderId);
@@ -299,6 +300,8 @@ export async function applyDiscountForOrder(params: {
       where: { discordUserId: order.workerId }, select: { dlmId: true },
     });
     const now = funded ? params.now ?? new Date() : requestedAt;
+    if (await tx.pointRedemption.findUnique({ where: { sourceKey: 'order:' + orderId }, select: { sourceKey: true } }))
+      return { status: 'points_already_redeemed' };
     if (funded && await tx.orderDiscountAudit.findUnique({ where: { orderId }, select: { id: true } })) {
       return { status: 'already_used' };
     }
@@ -627,5 +630,10 @@ export async function applyDiscountForOrder(params: {
       couponId: couponId ?? undefined,
       lotteryId: lotteryId ?? undefined,
     };
+  }).catch((error: unknown): ApplyDiscountResult => {
+    // Catch only after PostgreSQL has rolled back voucher, wallet and all related orders.
+    if (error instanceof Error && (error.message === 'coupon_points_spent' || error.message === 'points_already_redeemed'))
+      return { status: error.message };
+    throw error;
   });
 }

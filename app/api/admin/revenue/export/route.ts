@@ -4,6 +4,7 @@ import { CouponSource, CouponStatus, Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { canViewRevenue } from '@/lib/admin';
 import { prisma } from '@/lib/prisma';
+import { redemptionCashFlows, redemptionExportRows } from '@/lib/admin/point-redemption-finance';
 import { DISCOUNT_REBATE_TYPES, discountRebateContribution } from '@/lib/admin/revenue-wallet';
 import { getWithdrawalSettlementSummary, withdrawalForfeitureExportRows } from '@/lib/admin/withdrawal-settlement';
 import { getServerSession } from '@/lib/session';
@@ -437,8 +438,10 @@ export async function GET(request: NextRequest) {
       JOIN "revert" r
         ON r."originalTransactionId" = ga."individualTransactionId"
       WHERE r."status" = 'SUCCESS'
-        AND ga."createdAt" >= ${start}
-        AND ga."createdAt" < ${end}
+        AND CASE WHEN EXISTS (
+          SELECT 1 FROM "PointRedemption" p WHERE p."sourceKey"='gift:'||ga.id)
+          THEN r."createdAt" >= ${start} AND r."createdAt" < ${end}
+          ELSE ga."createdAt" >= ${start} AND ga."createdAt" < ${end} END
       ORDER BY ga."createdAt" DESC
     `),
     prisma.$queryRaw<{ revertedOrderGross: Prisma.Decimal | null }[]>(Prisma.sql`
@@ -449,8 +452,10 @@ export async function GET(request: NextRequest) {
       JOIN "revert" r
         ON r."originalTransactionId" = CONCAT('ORDER:', oa."orderId")
       WHERE r."status" = 'SUCCESS'
-        AND o."endedAt" >= ${start}
-        AND o."endedAt" < ${end}
+        AND CASE WHEN EXISTS (
+          SELECT 1 FROM "PointRedemption" p WHERE p."sourceKey"='order:'||oa."orderId")
+          THEN r."createdAt" >= ${start} AND r."createdAt" < ${end}
+          ELSE o."endedAt" >= ${start} AND o."endedAt" < ${end} END
     `),
     prisma.coupon.groupBy({
       by: ['source'],
@@ -500,22 +505,25 @@ export async function GET(request: NextRequest) {
   const revertedGiftFee = decimalSum(revertedGiftRows, 'feeAmount');
   const revertedOrderGross = decimalSum(revertedOrderRows, 'revertedOrderGross');
   const giftGrossNet = giftGross.sub(revertedGiftGross);
-  const giftPaidNet = giftPaid.sub(revertedGiftPaid);
+  const pointFlows = await redemptionCashFlows({
+    start, end, excludeDlmIds: excludeMemberResolved.excludeDlmIds, excludeDiscordIds: excludeMemberResolved.excludeDiscordIds,
+  });
+  const giftPaidNet = giftPaid.sub(revertedGiftPaid).sub(pointFlows.giftNet);
   const giftSubsidyNet = giftSubsidy.sub(revertedGiftSubsidy);
   const giftFee = decimalSum(giftAuditRows, 'feeAmount');
   const giftFeeNet = giftFee.sub(revertedGiftFee);
   const giftReferralNet = giftReferralExpenseRow.amount;
   const orderReferralExpenseRow = summarizeOrderReferralExpenseRows(referralPayoutRows);
   const orderReferral = orderReferralExpenseRow.amount;
-  const orderGross = decimalSum(orderRows, 'grossAmount');
-  const orderNet = decimalSum(orderRows, 'netAmount');
+  const orderGross = decimalSum(orderRows, 'grossAmount').add(pointFlows.flowGrossCorrection);
+  const orderNet = decimalSum(orderRows, 'netAmount').add(pointFlows.flowPayoutCorrection);
   const orderFee = orderGross.sub(orderNet);
-  const totalPaidFlow = giftPaidNet.add(orderGross);
+  const totalPaidFlow = giftPaidNet.add(orderGross).sub(pointFlows.orderNet);
   const totalFaceFlow = giftGrossNet.add(orderGross);
-  const rawFeeFromOrderAndGiftModel = giftFee.add(orderFee);
+  const rawFeeFromOrderAndGiftModel = giftFee.add(orderFee).add(pointFlows.reversedCommission);
   const feeFromOrderAndGiftModel = giftFeeNet.add(orderFee);
   const commissionOtherSources = commissionTotal.sub(rawFeeFromOrderAndGiftModel);
-  const commissionTotalNetAll = commissionTotal.sub(revertedGiftFee);
+  const commissionTotalNetAll = commissionTotal.sub(revertedGiftFee).sub(pointFlows.reversedCommission);
   const discountDeductionTotal = discountRebateRows.reduce(
     (sum, row) => sum.add(discountRebateContribution(row)), new Prisma.Decimal(0),
   );
@@ -616,8 +624,8 @@ export async function GET(request: NextRequest) {
     vipBenefitCouponCount +
     chatDropCouponCount +
     openingCampaignCouponCount + historicalManual.voucherRows.filter(row => row.kind !== 'lottery').length;
-  const totalExpenseAmount = expenseBreakdown.totalAmount.add(couponExpenseAmount);
-  const totalExpenseCount = expenseBreakdown.totalCount + couponExpenseCount;
+  const totalExpenseAmount = expenseBreakdown.totalAmount.add(pointFlows.expense).add(couponExpenseAmount);
+  const totalExpenseCount = expenseBreakdown.totalCount + pointFlows.count + couponExpenseCount;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'DLMClub admin';
@@ -724,6 +732,7 @@ export async function GET(request: NextRequest) {
     { section: '支出记录(Expense + 邀请)', key: 'Coupon表格笔数（彩蛋）', value: chatDropCouponCount },
     { section: '支出记录(Expense + 邀请)', key: 'Coupon表格金额（开业活动）', value: openingCampaignCouponAmount.toString() },
     { section: '支出记录(Expense + 邀请)', key: 'Coupon表格笔数（开业活动）', value: openingCampaignCouponCount },
+    ...redemptionExportRows(pointFlows),
     { section: '支出记录(Expense + 邀请)', key: '总支出', value: totalExpenseAmount.toString() },
     { section: '支出记录(Expense + 邀请)', key: '总支出笔数', value: totalExpenseCount },
 

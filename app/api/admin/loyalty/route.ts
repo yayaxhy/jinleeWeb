@@ -8,7 +8,7 @@ import { checkResult, LoyaltyError, object, requireValue, text, type Input, type
 import { changeRule, configuration } from '@/lib/loyalty-rules';
 import { lookupAccount, adjustPoints } from '@/lib/loyalty-accounts';
 import { pointTrial, previewShop, contribution, voucherSources, voucherTrial } from '@/lib/loyalty-trials';
-import { analysis, auditPage, giftList, ledgerPage } from '@/lib/loyalty-reports';
+import { analysis, auditPage, giftList, ledgerPage, redemptionReport } from '@/lib/loyalty-reports';
 import { messages as m } from '@/lib/loyalty-console';
 import { businessDay } from '@/lib/loyalty-spend';
 
@@ -47,6 +47,8 @@ async function query(tx: Tx, input: Input, actor: string) {
       return voucherSources(tx, (await lookupAccount(tx, input.dlmId, 'DLM')).dlmId, text(input.day));
     case 'voucher':
       return voucherTrial(tx, input);
+    case 'redemptions':
+      return redemptionReport(tx, input);
     case 'analysis':
       return analysis(tx, input);
     case 'result':
