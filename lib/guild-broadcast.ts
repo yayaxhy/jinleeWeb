@@ -1,3 +1,5 @@
+import { PEIWAN_GAME_OPTIONS } from '../constants/peiwan';
+
 export const BROADCAST_LIMIT = 2000;
 export const DISPATCH_LIMIT = 1800;
 export const DISPATCH_ROLE_LIMIT = 3;
@@ -33,6 +35,34 @@ export type BroadcastCommand = { mode?: 'dispatch' } & (
 
 export function broadcastTargets(job: BroadcastJob): BroadcastTarget[] {
   return 'roles' in job ? job.roles : [{ id: job.roleId, name: job.roleName }];
+}
+
+const dispatchPriority = ['男陪陪', '女陪陪', '技术陪陪'];
+const dispatchGames = new Set([
+  ...PEIWAN_GAME_OPTIONS.filter(({ code }) => code !== 'CHAT' && code !== 'SINGER')
+    .flatMap(({ code, label }) => [code.toLowerCase(), label.toLowerCase()]),
+  '瓦', '无畏契约', '英雄联盟', '永劫无间', '守望先锋', '三角洲行动', '塔科夫', 'cs', 'cs2', 'pubg', 'r6', 'steam',
+]);
+
+export function sortDispatchRoles(roles: readonly BroadcastRole[]): BroadcastRole[] {
+  const pinned = dispatchPriority.map<BroadcastRole[]>(() => []);
+  const games: BroadcastRole[] = [];
+  const others: BroadcastRole[] = [];
+  for (const role of roles) {
+    // Match whole game tags after removing Discord decorations, tiers and trailing notes.
+    // Awards containing a game name keep their original position among other roles.
+    const name = role.name.normalize('NFKC').toLowerCase().trim()
+      .replace(/\([^()]*\)$/, '').replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+    const priority = dispatchPriority.indexOf(name);
+    if (priority >= 0) {
+      pinned[priority].push(role);
+      continue;
+    }
+    const game = name.replace(/(?:陪玩|陪陪)$/, '').replace(/(?:见习技术|技术|娱乐|大神|魔王护)$/, '');
+    if (dispatchGames.has(game)) games.push(role);
+    else others.push(role);
+  }
+  return [...pinned.flat(), ...games, ...others];
 }
 
 export function emojiCode(emoji: BroadcastEmoji) {

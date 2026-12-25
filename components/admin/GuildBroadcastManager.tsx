@@ -1,13 +1,13 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowPathIcon, CheckCircleIcon, EyeIcon, FaceSmileIcon, MagnifyingGlassIcon,
   PaperAirplaneIcon, PencilSquareIcon, UserGroupIcon, XMarkIcon,
 } from '@heroicons/react/24/outline';
 import {
-  BROADCAST_LIMIT, DISPATCH_LIMIT, DISPATCH_ROLE_LIMIT, broadcastTargets, discordContent, emojiUrl,
+  BROADCAST_LIMIT, DISPATCH_LIMIT, DISPATCH_ROLE_LIMIT, broadcastTargets, discordContent, emojiUrl, sortDispatchRoles,
   type BroadcastEmoji, type BroadcastMode, type BroadcastRole,
 } from '@/lib/guild-broadcast';
 import type { BroadcastLabels } from '@/lib/admin/guild-broadcast-labels';
@@ -62,15 +62,20 @@ export function GuildBroadcastManager({ actorId, labels }: { actorId: string; la
   const content = dispatch ? raw.trim() : raw;
   const limit = dispatch ? DISPATCH_LIMIT : BROADCAST_LIMIT;
   const heading = useRef<HTMLHeadingElement>(null);
-  const byId = new Map(catalog?.roles.map(role => [role.id, role]));
-  const selected = roleIds.map(id => byId.get(id)).filter(role => role !== undefined);
+  const orderedRoles = useMemo(() => {
+    const roles = catalog?.roles ?? [];
+    return dispatch ? sortDispatchRoles(roles) : roles;
+  }, [catalog, dispatch]);
+  const byId = new Map(orderedRoles.map(role => [role.id, role]));
+  const selected = dispatch ? orderedRoles.filter(role => roleIds.includes(role.id))
+    : roleIds.map(id => byId.get(id)).filter(role => role !== undefined);
   const targets = job ? broadcastTargets(job) : [];
   const targetNames = targets.map(role => role.name).join('、');
   const multiple = !dispatch && targets.length > 1;
   const audience = dispatch ? labels.dispatchAudience : multiple ? labels.multiAudience : labels.audience;
   const emptyAudience = dispatch ? labels.dispatchEmpty : multiple ? labels.multiEmpty : labels.noAudience;
-  const roles = catalog?.roles.filter(role => role.name.toLowerCase().includes(roleQuery.trim().toLowerCase())
-    || role.id.includes(roleQuery.trim())) ?? [];
+  const roles = orderedRoles.filter(role => role.name.toLowerCase().includes(roleQuery.trim().toLowerCase())
+    || role.id.includes(roleQuery.trim()));
   const emojis = dispatch ? [] : catalog?.emojis.filter(emoji => emoji.name.toLowerCase().includes(emojiQuery.trim().toLowerCase())) ?? [];
   const tooLong = raw.length > limit;
   const uncertain = issue === 'unknown' || issue === 'missing';
