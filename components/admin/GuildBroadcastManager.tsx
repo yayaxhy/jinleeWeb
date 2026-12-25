@@ -7,10 +7,13 @@ import {
   PaperAirplaneIcon, PencilSquareIcon, UserGroupIcon,
 } from '@heroicons/react/24/outline';
 import {
-  BROADCAST_LIMIT, discordContent, editBroadcastText, emojiCode, emojiUrl,
-  type BroadcastEmoji, type BroadcastRole, type BroadcastText,
+  BROADCAST_LIMIT, discordContent, emojiUrl,
+  type BroadcastEmoji, type BroadcastRole,
 } from '@/lib/guild-broadcast';
 import type { BroadcastLabels } from '@/lib/admin/guild-broadcast-labels';
+import { GuildBroadcastEditor } from './GuildBroadcastEditor';
+import { GuildBroadcastMessage } from './GuildBroadcastMessage';
+import { useBroadcastEditor } from './useBroadcastEditor';
 import { useGuildBroadcast } from './useGuildBroadcast';
 
 function Search({ label, value, change }: { label: string; value: string; change: (value: string) => void }) {
@@ -33,26 +36,13 @@ function EmojiImage({ emoji }: { emoji: BroadcastEmoji }) {
     alt={`:${emoji.name}:`} title={`:${emoji.name}:`} />;
 }
 
-function Message({ content, emojis }: { content: string; emojis: BroadcastEmoji[] }) {
-  const codes = new Map(emojis.map(emoji => [emojiCode(emoji), emoji]));
-  return (
-    <div className="gb-message" dir="auto">
-      {content.split(/(<a?:[^<>:\r\n]+:\d+>)/g).map((part, index) => {
-        const emoji = codes.get(part);
-        return emoji ? <EmojiImage key={index} emoji={emoji} /> : part;
-      })}
-    </div>
-  );
-}
-
 export function GuildBroadcastManager({ actorId, labels }: { actorId: string; labels: BroadcastLabels }) {
   const { catalog, job, issue, loading, refresh, preview, confirm, reset } = useGuildBroadcast(actorId);
   const [roleId, setRoleId] = useState('');
   const [roleQuery, setRoleQuery] = useState('');
   const [emojiQuery, setEmojiQuery] = useState('');
-  const [draft, setDraft] = useState<BroadcastText>({ text: '', ranges: [] });
-  const content = discordContent(draft);
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const editor = useBroadcastEditor();
+  const content = discordContent(editor.draft);
   const heading = useRef<HTMLHeadingElement>(null);
   const selected = catalog?.roles.find(role => role.id === roleId);
   const roles = catalog?.roles.filter(role => role.name.toLowerCase().includes(roleQuery.trim().toLowerCase())
@@ -65,26 +55,19 @@ export function GuildBroadcastManager({ actorId, labels }: { actorId: string; la
     if (job?.id) heading.current?.focus();
   }, [job?.id]);
 
-  function insert(emoji: BroadcastEmoji) {
-    const field = editor.current;
-    if (!field) return;
-    field.setRangeText(`:${emoji.name}:`, field.selectionStart, field.selectionEnd, 'end');
-    setDraft(editBroadcastText(draft, field.value, field.selectionEnd, emoji));
-    field.focus({ preventScroll: true });
-  }
-
   function edit() {
     if (job?.state === 'preview') {
       setRoleId(job.roleId);
-      if (content !== job.content) setDraft({ text: job.content, ranges: [] });
+      if (content !== job.content) editor.reset({ text: job.content, ranges: [] });
+      else editor.focus();
     } else {
-      setDraft({ text: '', ranges: [] });
+      editor.reset();
       setRoleId('');
       setRoleQuery('');
       setEmojiQuery('');
     }
     reset();
-    requestAnimationFrame(() => editor.current?.focus());
+    requestAnimationFrame(() => editor.field.current?.focus());
   }
 
   return (
@@ -133,37 +116,27 @@ export function GuildBroadcastManager({ actorId, labels }: { actorId: string; la
               <h2><PencilSquareIcon /><label htmlFor="gb-editor">{labels.message}</label></h2>
               <span className="gb-count" data-invalid={tooLong}>{content.length} / {BROADCAST_LIMIT}</span>
             </div>
-            <textarea id="gb-editor" ref={editor} placeholder={labels.write} value={draft.text} rows={6}
-              aria-invalid={tooLong}
-              onChange={({ target }) => setDraft(editBroadcastText(draft, target.value, target.selectionEnd))}
-              onKeyDown={event => {
-                const field = event.currentTarget;
-                if (event.nativeEvent.isComposing || field.selectionStart !== field.selectionEnd) return;
-                const range = draft.ranges.find(mark =>
-                  (event.key === 'Backspace' && mark.end === field.selectionStart) ||
-                  (event.key === 'Delete' && mark.start === field.selectionStart));
-                if (range) field.setSelectionRange(range.start, range.end);
-              }} />
+            <GuildBroadcastEditor labels={labels} editor={editor} tooLong={tooLong} />
             {tooLong && <p role="alert" className="gb-error">{labels.tooLong}</p>}
+            {content.trim() && (
+              <div className="gb-preview">
+                <h2><EyeIcon />{labels.preview}</h2>
+                <GuildBroadcastMessage labels={labels} content={content} emojis={catalog.emojis} />
+              </div>
+            )}
             <div className="gb-row gb-emoji-header">
               <h2><FaceSmileIcon />{labels.emoji}</h2>
               <Search label={labels.searchEmoji} value={emojiQuery} change={setEmojiQuery} />
             </div>
             <div className="gb-emojis">
               {emojis.map(emoji => (
-                <button key={emoji.id} type="button" aria-label={`:${emoji.name}:`} onClick={() => insert(emoji)}
+                <button key={emoji.id} type="button" aria-label={`:${emoji.name}:`} onClick={() => editor.insert(emoji)}
                   onMouseDown={event => event.preventDefault()}>
                   <EmojiImage emoji={emoji} />
                 </button>
               ))}
               {!emojis.length && <p className="gb-empty">{labels.noEmoji}</p>}
             </div>
-            {content.trim() && (
-              <div className="gb-preview">
-                <h2><EyeIcon />{labels.preview}</h2>
-                <Message content={content} emojis={catalog.emojis} />
-              </div>
-            )}
             <div className="gb-actions">
               {selected && <div className="gb-selection"><RoleName role={selected} /></div>}
               <button type="button" className="gb-button gb-primary"
@@ -181,7 +154,7 @@ export function GuildBroadcastManager({ actorId, labels }: { actorId: string; la
             <h2><EyeIcon />{labels.preview}</h2>
             <span className="gb-count">{job.content.length} / {BROADCAST_LIMIT}</span>
           </div>
-          <Message content={job.content} emojis={catalog.emojis} />
+          <GuildBroadcastMessage labels={labels} content={job.content} emojis={catalog.emojis} />
           {!uncertain && job.state === 'preview' && (
             <>
               <p className="gb-audience">{job.total

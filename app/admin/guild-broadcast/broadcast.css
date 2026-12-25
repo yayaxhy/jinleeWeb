@@ -50,7 +50,7 @@
 .gb-search svg { position: absolute; left: 12px; top: 12px; color: var(--muted); pointer-events: none; }
 .gb .gb-search input { width: 100%; font-size: 15px; height: 44px; padding: 0 12px 0 39px; }
 .gb-roles .gb-search { margin: 18px 0 12px; }
-.gb-options, .gb-emojis, .gb-message { scrollbar-width: thin; overflow: auto; }
+.gb-options, .gb-emojis { scrollbar-width: thin; overflow: auto; }
 .gb-options { max-height: clamp(258px, 53svh, 600px); padding-block: 2px; }
 .gb-options label {
   display: flex;
@@ -77,17 +77,6 @@
 }
 .gb-count { font-size: 14px; color: var(--muted); }
 .gb-count[data-invalid="true"] { color: var(--error); }
-.gb .gb-compose textarea {
-  display: block;
-  width: 100%;
-  padding: 14px 16px;
-  font-size: 16px;
-  line-height: 1.65;
-  margin-top: 18px;
-  min-height: 140px;
-  resize: vertical;
-}
-.gb .gb-compose textarea[aria-invalid="true"] { border-color: var(--error); }
 .gb .gb-error { flex-wrap: wrap; color: var(--error); background: var(--error-bg); padding: 15px 18px; margin-bottom: 14px; }
 .gb-compose .gb-error { margin: 10px 0 0; font-size: 14px; border-radius: 12px; }
 .gb-empty { color: var(--muted); text-align: center; padding: 25px 8px; grid-column: 1/-1; }
@@ -112,18 +101,6 @@
 }
 .gb-selection { margin-right: auto; min-width: 0; font-weight: 550; }
 .gb-preview { margin-top: 20px; }
-.gb-message {
-  max-height: 270px;
-  margin-top: 14px;
-  border-radius: 12px;
-  padding: 16px;
-  background: var(--tint);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 16px;
-  line-height: 1.7;
-}
-.gb-message img { display: inline-block; height: 1.55em; width: 1.55em; vertical-align: -.36em; object-fit: contain; }
 .gb-review { max-width: 880px; margin: 0 auto; }
 .gb-review .gb-message { max-height: max(220px, 48svh); margin-block: 20px; }
 .gb-audience { font-weight: 550; line-height: 1.8; }
@@ -152,9 +129,8 @@
   .gb-header { margin: 0 0 12px; }
   .gb h2 { font-size: 16px; gap: 7px; }
   .gb .gb-search input { font-size: 16px; }
-  .gb-roles .gb-search, .gb .gb-compose textarea { margin-top: 12px; }
+  .gb-roles .gb-search { margin-top: 12px; }
   .gb-options { max-height: 146px; }
-  .gb .gb-compose textarea { height: 150px; }
   .gb-emojis { max-height: 158px; gap: 3px; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
   .gb .gb-button { padding-inline: 13px; gap: 6px; }
   .gb .gb-actions { flex-wrap: wrap; gap: 12px; }

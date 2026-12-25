@@ -28,6 +28,16 @@ export function emojiUrl(emoji: BroadcastEmoji) {
   return `https://cdn.discordapp.com/emojis/${emoji.id}.${emoji.animated ? 'gif' : 'webp'}?size=64&quality=lossless`;
 }
 
+export function broadcastUrl(value: string): string | undefined {
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\s<>\\]/.test(value)) return;
+  try {
+    const url = new URL(value);
+    if (url.hostname && !url.username && !url.password) return url.href;
+  } catch {
+    // Incomplete links stay as plain text while typing.
+  }
+}
+
 // Track only picker insertions. Literal :name: text stays untouched, even if
 // two guild emojis have the same name or the catalog changes while editing.
 type EmojiRange = { start: number; end: number; emoji: BroadcastEmoji };

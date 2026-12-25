@@ -4,6 +4,8 @@ import { canManageGuildBroadcast } from '@/lib/admin';
 import { broadcastLabels } from '@/lib/admin/guild-broadcast-labels';
 import { getServerSession } from '@/lib/session';
 import './broadcast.css';
+import './editor.css';
+import './message.css';
 
 export const dynamic = 'force-dynamic';
 
