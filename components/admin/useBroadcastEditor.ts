@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { editBroadcastText, type BroadcastEmoji, type BroadcastText } from '@/lib/guild-broadcast';
 import {
-  expandSelection, formatSelection, linkSelection, styleSelection,
+  expandSelection, formatSelection, insertOrderLink, linkSelection, styleSelection,
   type EditResult, type FontStyle, type FormatAction, type TextSelection,
 } from '@/lib/guild-broadcast-format';
 
@@ -97,6 +97,10 @@ export function useBroadcastEditor() {
     replace({ draft, selection: range }, linkSelection(draft, range, text, url));
   }
 
+  function insertOrder(url: string) {
+    replace(snapshot(), insertOrderLink(draft, url));
+  }
+
   function insert(emoji: BroadcastEmoji) {
     const before = snapshot();
     const { start, end } = expandSelection(draft, before.selection);
@@ -135,7 +139,7 @@ export function useBroadcastEditor() {
   }
 
   return {
-    field, draft, selection, select, change, format, font, link, insert, keyDown, reset,
+    field, draft, selection, select, change, format, font, link, insert, insertOrder, keyDown, reset,
     canUndo: !!undo.length, canRedo: !!redo.length,
     undo: () => travel(true), redo: () => travel(false),
     focus: () => restore(current), syncSelection: () => field.current && select(field.current),

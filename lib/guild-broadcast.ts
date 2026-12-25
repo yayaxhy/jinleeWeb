@@ -1,10 +1,19 @@
 export const BROADCAST_LIMIT = 2000;
+export const DISPATCH_LIMIT = 1800;
+export const DISPATCH_ROLE_LIMIT = 3;
+export type BroadcastMode = 'broadcast' | 'dispatch';
+export type DispatchOrder = { url: string; createdAt: number; summary: string };
 
 export type BroadcastRole = { id: string; name: string; color: number };
 export type BroadcastEmoji = { id: string; name: string; animated: boolean };
-export type BroadcastDraft = { roleId: string; roleName: string; content: string };
-export type BroadcastJob = BroadcastDraft & {
+type SingleRole = { roleId: string; roleName: string };
+export type BroadcastTarget = Pick<BroadcastRole, 'id' | 'name'>;
+// Keep the single-role wire format so pending jobs and older clients still work.
+export type BroadcastDraft = (SingleRole | { roleIds: string[] }) & { content: string };
+export type BroadcastJob = (SingleRole | { roles: BroadcastTarget[] }) & {
+  mode?: 'dispatch';
   id: string;
+  content: string;
   state: 'preview' | 'sending' | 'completed';
   total: number;
   success: number;
@@ -15,10 +24,16 @@ export type BroadcastCatalog = {
   emojis: BroadcastEmoji[];
   active: BroadcastJob | null;
 };
-export type BroadcastCommand =
+export type BroadcastCommand = { mode?: 'dispatch' } & (
   | { action: 'catalog' }
+  | { action: 'orders'; mode: 'dispatch' }
   | ({ action: 'preview' } & BroadcastDraft)
-  | { action: 'send' | 'status'; id: string };
+  | { action: 'send' | 'status'; id: string }
+);
+
+export function broadcastTargets(job: BroadcastJob): BroadcastTarget[] {
+  return 'roles' in job ? job.roles : [{ id: job.roleId, name: job.roleName }];
+}
 
 export function emojiCode(emoji: BroadcastEmoji) {
   return `<${emoji.animated ? 'a' : ''}:${emoji.name}:${emoji.id}>`;
@@ -41,7 +56,11 @@ export function broadcastUrl(value: string): string | undefined {
 // Track only picker insertions. Literal :name: text stays untouched, even if
 // two guild emojis have the same name or the catalog changes while editing.
 type EmojiRange = { start: number; end: number; emoji: BroadcastEmoji };
-export type BroadcastText = { text: string; ranges: EmojiRange[] };
+export type BroadcastText = {
+  text: string;
+  ranges: EmojiRange[];
+  orderLink?: { start: number; url: string };
+};
 
 export function editBroadcastText(
   draft: BroadcastText, text: string, caret: number, inserted?: BroadcastEmoji,
@@ -61,7 +80,13 @@ export function editBroadcastText(
   for (const range of draft.ranges) {
     if (range.start >= end) ranges.push({ ...range, start: range.start + shift, end: range.end + shift });
   }
-  return { text, ranges };
+  const next: BroadcastText = { text, ranges };
+  const link = draft.orderLink;
+  if (link) {
+    if (link.start + link.url.length <= start) next.orderLink = link;
+    else if (link.start >= end) next.orderLink = { ...link, start: link.start + shift };
+  }
+  return next;
 }
 
 export function discordContent({ text, ranges }: BroadcastText) {

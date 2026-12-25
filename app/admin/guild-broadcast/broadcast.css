@@ -11,7 +11,33 @@
 }
 .gb :is(.gb-header, .gb-row, .gb-error) { justify-content: space-between; }
 .gb-header { min-height: 44px; margin: 4px 0 18px; }
-.gb-header h1 { font-size: clamp(23px, 3cqi, 30px); outline: none; }
+.gb-header .gb-modes {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2.25cqi, 28px);
+  font-size: clamp(20px, 3cqi, 30px);
+  outline: none;
+}
+.gb-modes button {
+  position: relative;
+  min-height: 44px;
+  padding: 0 0 6px;
+  white-space: nowrap;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+.gb-modes button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.gb-modes button[aria-pressed="false"] { font-weight: 550; opacity: .7; }
+.gb-modes button[aria-pressed="false"]:hover { opacity: 1; }
+.gb-modes button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--action);
+}
 .gb h2 { font-size: 17px; font-weight: 650; }
 .gb svg { width: 20px; height: 20px; flex: none; }
 .gb h2 svg { color: var(--action); }
@@ -50,6 +76,9 @@
 .gb-search svg { position: absolute; left: 12px; top: 12px; color: var(--muted); pointer-events: none; }
 .gb .gb-search input { width: 100%; font-size: 15px; height: 44px; padding: 0 12px 0 39px; }
 .gb-roles .gb-search { margin: 18px 0 12px; }
+.gb-role-hint { margin-top: 10px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.gb-role-hint + .gb-search { margin-top: 12px; }
+.gb .gb-targets { margin-top: 10px; }
 .gb-options, .gb-emojis { scrollbar-width: thin; overflow: auto; }
 .gb-options { max-height: clamp(258px, 53svh, 600px); padding-block: 2px; }
 .gb-options label {
@@ -64,10 +93,18 @@
   position: relative;
 }
 .gb-options label:hover { background: var(--tint); }
+.gb-options label:has([disabled]) { cursor: not-allowed; background: none; opacity: .5; }
 .gb-options label:has(:checked) { background: var(--selection); color: var(--action); font-weight: 600; }
 .gb-options label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
-.gb-options input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.gb-options svg { margin-left: auto; stroke-width: 2.5; width: 18px; }
+.gb-options input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--action);
+  cursor: inherit;
+}
+.gb-options span, .gb-tag span, .gb-audience, .gb-progress span { overflow-wrap: anywhere; }
 .gb :is(.gb-options, .gb-selection) i {
   height: 11px;
   width: 11px;
@@ -93,13 +130,81 @@
 }
 .gb-emojis button { border-radius: 10px; height: 46px; display: grid; place-items: center; }
 .gb-emojis img { width: 32px; height: 32px; object-fit: contain; }
+.gb-orders { margin-top: 16px; }
+.gb .gb-reload, .gb-order-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--action);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gb .gb-reload { min-height: 40px; padding-inline: 8px; border-radius: 10px; }
+.gb .gb-reload:enabled:hover { background: var(--tint); }
+.gb .gb-reload:disabled { opacity: .5; }
+.gb .gb-orders :is(.gb-reload, .gb-order-link) svg { width: 17px; height: 17px; }
+.gb-order-list {
+  margin-top: 6px;
+  padding: 4px;
+  max-height: 234px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+.gb .gb-order {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  color: var(--body);
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.gb-order time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.gb .gb-order:enabled:hover { background: var(--tint); }
+.gb .gb-order[aria-pressed="true"] { background: var(--selection); }
+.gb .gb-order:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .gb-actions {
   margin-top: 22px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
   justify-content: flex-end;
 }
-.gb-selection { margin-right: auto; min-width: 0; font-weight: 550; }
+.gb .gb-selection {
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-right: auto;
+  min-width: 0;
+  max-height: 160px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+}
+.gb-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  font-size: 14px;
+  font-weight: 550;
+  background: var(--selection);
+  color: var(--body);
+  border-radius: 10px;
+  text-align: left;
+}
+.gb-tag svg { width: 16px; height: 16px; stroke-width: 2; }
+button.gb-tag:is(:hover, :focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
 .gb-preview { margin-top: 20px; }
 .gb-review { max-width: 880px; margin: 0 auto; }
 .gb-review .gb-message { max-height: max(220px, 48svh); margin-block: 20px; }
@@ -118,6 +223,8 @@
 .gb-progress progress::-webkit-progress-value { background: var(--action); }
 .gb-progress progress::-moz-progress-bar { background: var(--action); }
 .gb-progress p, .gb-progress span { color: var(--body); }
+.gb-progress .gb-row { flex-wrap: wrap; }
+.gb-progress .gb-row span { max-height: 130px; overflow-y: auto; }
 @media (prefers-reduced-motion: no-preference) {
   .gb button, .gb-options label { transition: background-color .15s, transform .15s; }
   .gb .gb-button:enabled:hover { transform: translateY(-1px); }
@@ -132,13 +239,18 @@
   .gb-roles .gb-search { margin-top: 12px; }
   .gb-options { max-height: 146px; }
   .gb-emojis { max-height: 158px; gap: 3px; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+  .gb .gb-order { grid-template-columns: 1fr auto; gap: 4px 8px; padding: 9px; }
+  .gb-order > [dir] { grid-column: 1/-1; grid-row: 2; }
+  .gb-order-link { grid-column: 2; grid-row: 1; }
   .gb .gb-button { padding-inline: 13px; gap: 6px; }
   .gb .gb-actions { flex-wrap: wrap; gap: 12px; }
   .gb-actions .gb-button { flex: 1; }
   .gb-selection { width: 100%; }
-  .gb-progress .gb-row { flex-wrap: wrap; }
+  .gb-tag { min-height: 40px; }
 }
 @container broadcast (max-width: 345px) {
+  .gb-header .gb-modes { font-size: 18px; gap: 12px; }
+  .gb .gb-header .gb-button { padding-inline: 10px; }
   .gb-emoji-header .gb-search { width: 53%; }
   .gb-emoji-header .gb-search svg { display: none; }
   .gb-emoji-header .gb-search input { padding-inline: 10px; }

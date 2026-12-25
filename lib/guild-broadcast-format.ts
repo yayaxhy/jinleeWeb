@@ -45,9 +45,14 @@ export function expandSelection(draft: BroadcastText, selection: TextSelection):
 function apply(draft: BroadcastText, changes: Change[]): BroadcastText {
   if (!changes.length) return draft;
   const ranges: BroadcastText['ranges'] = [];
+  let orderLink: BroadcastText['orderLink'];
   let text = '', cursor = 0, mark = 0;
   function copy(until: number) {
     const shift = text.length - cursor;
+    const link = draft.orderLink;
+    if (link && cursor <= link.start && link.start + link.url.length <= until) {
+      orderLink = { ...link, start: link.start + shift };
+    }
     while (mark < draft.ranges.length && draft.ranges[mark].end <= until) {
       const { start, end, emoji } = draft.ranges[mark++];
       if (start >= cursor) ranges.push({ start: start + shift, end: end + shift, emoji });
@@ -60,7 +65,21 @@ function apply(draft: BroadcastText, changes: Change[]): BroadcastText {
     cursor = change.end;
   }
   copy(draft.text.length);
-  return { text, ranges };
+  return { text, ranges, ...(orderLink && { orderLink }) };
+}
+
+// Only replace a link that the order picker inserted and the author left intact.
+export function insertOrderLink(draft: BroadcastText, url: string): EditResult {
+  const previous = draft.orderLink;
+  const start = previous?.start ?? draft.text.length;
+  const newline = !previous && start && !draft.text.endsWith('\n') ? '\n' : '';
+  const end = start + (previous?.url.length ?? 0);
+  const caret = start + newline.length + url.length;
+  const selection = { start: caret, end: caret };
+  if (previous?.url === url) return { draft, selection };
+  const next = apply(draft, [{ start, end, value: newline + url }]);
+  next.orderLink = { start: start + newline.length, url };
+  return { draft: next, selection };
 }
 
 const markers = ['||', '~~', '__', '**', '*', '```\n', '``', '`'];
