@@ -2,6 +2,7 @@ import {
   canEditPeiwanInfo,
   canManageBossProfiles,
   canManageGifts,
+  canManageGuildBroadcast,
   canManageGuildOperations,
   canManageOrderChannelBindings,
   canManagePeiwanCards,
@@ -18,6 +19,7 @@ import {
   canViewTransactions,
   isAdminDiscordId,
 } from '@/lib/admin';
+import { broadcastLabels } from './guild-broadcast-labels';
 
 export type MenuEntry = { label: string; href: string; description?: string };
 export type MenuGroup = {
@@ -139,6 +141,10 @@ export function adminMenu(id: string, settlement: boolean): MenuGroup[] {
       description: '查看公开页面/全部页面的 PV 与 UV',
     },
     canManageGuildOperations(id) && { label: '完整账号合并', href: '/admin/asset-transfer' },
+    canManageGuildBroadcast(id) && {
+      label: broadcastLabels.title,
+      href: '/admin/guild-broadcast',
+    },
   ]);
   group('settings', '系统设置', [
     admin && { label: '总控', href: '/admin/master-controls' },

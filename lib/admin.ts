@@ -26,6 +26,10 @@ export const isAdminDiscordId = (discordId?: string | null) => {
 export const canManageGuildOperations = (discordId?: string | null) =>
   discordId === '525770714574225408' && isAdminDiscordId(discordId);
 
+export const canManageGuildBroadcast = (discordId?: string | null) =>
+  (discordId === '525770714574225408' || discordId === CUSTOMER_SERVICE_DISCORD_ID) &&
+  isAdminDiscordId(discordId);
+
 export const canManagePointShop = (discordId?: string | null) =>
   discordId === '525770714574225408';
 
