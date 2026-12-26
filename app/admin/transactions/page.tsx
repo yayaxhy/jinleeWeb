@@ -4,9 +4,9 @@ import { prisma } from '@/lib/prisma';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { Prisma } from '@prisma/client';
 import { getServerSession } from '@/lib/session';
-import { canViewKefuTransactions, isAdminDiscordId } from '@/lib/admin';
+import { canManagePointShop, canViewKefuTransactions, isAdminDiscordId } from '@/lib/admin';
 import { formatAmountDown } from '@/lib/numberFormat';
-import { formatTransactionType } from '@/lib/transaction-display';
+import { walletTransactionDisplay } from '@/lib/wallet-transaction-display';
 import { resolveWalletDelta } from '@/lib/wallet-ledger';
 
 const ROME_TIMEZONE = 'Europe/Rome';
@@ -128,6 +128,7 @@ export default async function AdminTransactionsPage(props: PageProps) {
       take: PAGE_SIZE,
     }),
   ]);
+  const display = await walletTransactionDisplay(prisma, transactions, canManagePointShop(session.discordId));
   const stripePaymentIntentIds = Array.from(
     new Set(
       transactions
@@ -350,6 +351,7 @@ export default async function AdminTransactionsPage(props: PageProps) {
                 </thead>
                 <tbody>
                   {transactions.map((tx) => {
+                    const receipt = display.pointReceipt(tx.transactionId);
                     const change = resolveWalletDelta(tx)?.toNumber() ?? null;
                     const ledgerDigits = change !== null && change !== 0 && Math.abs(change) < 0.01 ? 4 : 2;
                     const meta = changeMeta(change, ledgerDigits);
@@ -367,7 +369,18 @@ export default async function AdminTransactionsPage(props: PageProps) {
                             ) : null}
                           </div>
                         </td>
-                        <td className="py-3 pr-4 text-white/90">{formatTransactionType(tx.typeOfTransaction)}</td>
+                        <td className="py-3 pr-4 text-white/90">
+                          {display.type(tx)}
+                          {receipt && (
+                            <Link
+                              className="mt-1 block whitespace-nowrap text-xs text-[var(--action)] underline underline-offset-4"
+                              href={`/admin/point-ledger?receipt=${encodeURIComponent(receipt)}`}
+                              prefetch={false}
+                            >
+                              查看积分流水
+                            </Link>
+                          )}
+                        </td>
                         <td className="py-3 pr-4 text-white/80">{paymentSource(tx.typeOfTransaction)}</td>
                         <td className="py-3 pr-4 font-mono text-white/80">{formatAmountDown(tx.balanceBefore, ledgerDigits)}</td>
                         <td className={`py-3 pr-4 font-mono ${meta.className}`}>{meta.label}</td>

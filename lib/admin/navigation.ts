@@ -75,6 +75,7 @@ export function adminMenu(id: string, settlement: boolean): MenuGroup[] {
       href: '/admin/transactions',
       description: admin ? '默认展示全部流水，可选条件筛选' : '查看个人/时间范围内的流水记录',
     },
+    canManagePointShop(id) && { label: '积分流水', href: '/admin/point-ledger' },
     canViewRevenue(id) && {
       label: '查看收益',
       href: '/admin/revenue',

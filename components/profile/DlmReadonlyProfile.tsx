@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { isDiscordSnowflake } from '@/lib/discord-id';
 import { formatAmountDown } from '@/lib/numberFormat';
 import { resolveWalletDelta } from '@/lib/wallet-ledger';
-import { formatTransactionType } from '@/lib/transaction-display';
+import { walletTransactionDisplay } from '@/lib/wallet-transaction-display';
 
 const ROME_TIMEZONE = 'Europe/Rome';
 const TRANSACTIONS_PER_PAGE = 10;
@@ -73,6 +73,7 @@ export async function DlmReadonlyProfile({ dlmId }: { dlmId: string }) {
     }),
   ]);
   if (!user) return null;
+  const transactionDisplay = await walletTransactionDisplay(prisma, transactions);
 
   // Use the same counterparty-name lookup as the regular Discord profile so
   // delegated gifts show the recipient instead of an internal ledger ID.
@@ -171,7 +172,11 @@ export async function DlmReadonlyProfile({ dlmId }: { dlmId: string }) {
                     return (
                       <tr key={transaction.transactionId} className="border-b border-black/5 last:border-0">
                         <td className="py-4 pr-4 font-mono">{formatDate(transaction.timeCreatedAt)}</td>
-                        <td className="py-4 pr-4">{transaction.typeOfTransaction === 'Stripe充值' || transaction.typeOfTransaction === '微信人工充值' ? <SiteText namespace="site.lib.transaction.display" value={formatTransactionType(transaction.typeOfTransaction)} /> : formatTransactionType(transaction.typeOfTransaction)}</td>
+                        <td className="py-4 pr-4">
+                          {transaction.typeOfTransaction === 'Stripe充值' || transaction.typeOfTransaction === '微信人工充值'
+                            ? <SiteText namespace="site.lib.transaction.display" value={transactionDisplay.type(transaction)} />
+                            : transactionDisplay.type(transaction)}
+                        </td>
                         <td className="py-4 pr-4 font-mono">{formatAmountDown(transaction.balanceBefore, digits)}</td>
                         <td className={`py-4 pr-4 font-mono ${changeMeta.className}`}>{changeMeta.label}</td>
                         <td className="py-4 pr-4 font-mono">{formatAmountDown(transaction.balanceAfter, digits)}</td>

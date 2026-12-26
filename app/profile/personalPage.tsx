@@ -25,7 +25,7 @@ import { prisma } from '@/lib/prisma';
 import { resolveWalletDelta, transactionDeltaSelection } from '@/lib/wallet-ledger';
 import { activityTypes, AUTO_COMMISSION_INCOME_POLICY, incomeContribution } from '@/lib/transaction-activity';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
-import { formatTransactionType } from '@/lib/transaction-display';
+import { walletTransactionDisplay } from '@/lib/wallet-transaction-display';
 import { VIP_LEVELS } from '@/lib/vip-levels';
 
 const TRANSACTIONS_PER_PAGE = 10;
@@ -350,6 +350,7 @@ export default async function Profile(props: ProfilePageProps) {
     blacklistEntries,
     quotaRows,
     transactionDetails,
+    transactionDisplay,
   ] = await Promise.all([
     couponsPromise,
     totalTransactionsPromise,
@@ -363,6 +364,7 @@ export default async function Profile(props: ProfilePageProps) {
     blacklistEntriesPromise,
     quotaRowsPromise,
     detailsPromise,
+    transactionsPromise.then((rows) => walletTransactionDisplay(prisma, isPeiwanMember || isLaobanMember ? rows : [])),
   ]);
   const counterpartyDiscordIds = Array.from(
     new Set(
@@ -598,7 +600,7 @@ export default async function Profile(props: ProfilePageProps) {
                 const changeMeta = getAmountChangeMeta(resolvedChange, ledgerDigits);
                 return (
                   <WalletSourceRow key={tx.transactionId} date={formatDate(tx.timeCreatedAt)}
-                    label={formatTransactionType(tx.typeOfTransaction)} detail={transactionDetails?.get(tx.transactionId)}>
+                    label={transactionDisplay.type(tx)} detail={transactionDetails?.get(tx.transactionId)}>
                     <td className="py-4 pr-4 font-mono">{formatAmountDown(tx.balanceBefore, ledgerDigits)}</td>
                     <td className={`py-4 pr-4 font-mono ${changeMeta.className}`}>{changeMeta.label}</td>
                     <td className="py-4 pr-4 font-mono">{formatAmountDown(tx.balanceAfter, ledgerDigits)}</td>

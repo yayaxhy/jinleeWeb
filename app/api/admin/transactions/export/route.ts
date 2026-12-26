@@ -6,7 +6,7 @@ import { resolveWalletDelta } from '@/lib/wallet-ledger';
 import { newEntityOnlyTime } from '@/lib/operating-entity-cutover';
 import { getServerSession } from '@/lib/session';
 import { canViewKefuTransactions } from '@/lib/admin';
-import { formatTransactionType } from '@/lib/transaction-display';
+import { walletTransactionDisplay } from '@/lib/wallet-transaction-display';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -95,6 +95,7 @@ export async function GET(request: NextRequest) {
     orderBy: { timeCreatedAt: 'desc' },
   });
 
+  const display = await walletTransactionDisplay(prisma, transactions);
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'DLMClub admin';
   workbook.created = new Date();
@@ -118,7 +119,7 @@ export async function GET(request: NextRequest) {
       time: formatDate(tx.timeCreatedAt),
       dlmId: tx.dlmId ?? '',
       discordId: tx.discordId,
-      type: formatTransactionType(tx.typeOfTransaction),
+      type: display.type(tx),
       paymentSource: paymentSource(tx.typeOfTransaction),
       before: parseNumber(tx.balanceBefore),
       change: resolveWalletDelta(tx)?.toNumber() ?? null,

@@ -6,7 +6,7 @@ import { formatPeiwanGameProfile } from '@/lib/peiwan/gameProfiles';
 import { prisma } from '@/lib/prisma';
 import { resolveWalletDelta } from '@/lib/wallet-ledger';
 import { NEW_ENTITY_OPERATIONS_STARTED_AT, newEntityOnlyTime } from '@/lib/operating-entity-cutover';
-import { formatTransactionType } from '@/lib/transaction-display';
+import { walletTransactionDisplay } from '@/lib/wallet-transaction-display';
 import { notifyMiniProgramUser } from '@/lib/mini-program-subscribe';
 
 const ORDER_TAKE_LIMIT = 100;
@@ -240,9 +240,10 @@ export async function listMiniTransactions(currentUser: CurrentDlmUser) {
     take: TRANSACTION_TAKE_LIMIT,
   });
 
+  const display = await walletTransactionDisplay(prisma, rows);
   return rows.map((row) => ({
     id: row.transactionId,
-    type: formatTransactionType(row.typeOfTransaction),
+    type: display.type(row),
     amount: row.amountChange.toString(),
     walletDelta: resolveWalletDelta(row)?.toString() ?? null,
     balanceBefore: row.balanceBefore.toString(),
